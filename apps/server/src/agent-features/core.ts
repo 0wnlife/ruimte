@@ -9,7 +9,7 @@ export const coreFeature = defineAgentFeature({
         hiddenAgents: store.hiddenAgents,
         startClaims: projects.startClaims,
         lineage: stores.lineage,
-        checkouts: git.checkouts,
+        checkouts: git.placed.checkouts,
         untrusted: agents.untrusted,
         machine: identity,
         endSession: projects.endSession,

@@ -1,7 +1,8 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { describe, expect } from 'bun:test';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { MachineHome } from '../disk/machine-home.ts';
+import { afterAll, afterEach, beforeAll, beforeEach, test } from '../testing/machine-test.ts';
 import { Checkpoints } from './checkpoints.ts';
 import type { PlacedWorktree } from './placed-worktree.ts';
 import { forgetBase } from './status.ts';
@@ -46,11 +47,11 @@ afterEach(async () => {
 });
 
 function placed(path: string): PlacedWorktree {
-    return { place: 'machine', path };
+    return { place: null, path };
 }
 
 async function testsNow() {
-    const [listed] = (await store.describeAll(await worktrees.list(repo, { inspect: true }), 'machine')).filter((worktree) => worktree.branch === 'lexer');
+    const [listed] = (await store.describeAll(await worktrees.list(repo, { inspect: true }), null)).filter((worktree) => worktree.branch === 'lexer');
 
     return listed!;
 }

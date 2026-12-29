@@ -8,7 +8,7 @@ import type {
     ProjectSummary
 } from '@ruimte/contracts';
 import i18next from 'i18next';
-import { environmentStatusOf, useEnvironments, type EnvironmentAction } from '@/environments/state';
+import { environmentStatusOf, useEnvironments, type EnvironmentControlAction } from '@/environments/state';
 import { defaultProjectStore, isScratchProject } from '@/state/project';
 import { useToasts } from '@/state/toasts';
 import { pool, transportFor } from '@/transport';
@@ -139,14 +139,14 @@ export function machineInstallsClis(endpointId: string): boolean {
     return machineAnswers(pool.statusOf(endpointId), 'environment.install');
 }
 
-/* Installs an agent CLI inside the project's environment; it answers at once, and how it ends arrives as `environment.changed`. */
-export async function installEnvironmentCli(owner: EnvironmentOwner, kind: string, title: string): Promise<void> {
+/* Installs an agent CLI inside `environment`, the one the person saw it missing from; it answers at once, and how it ends arrives as `environment.changed`. */
+export async function installEnvironmentCli(owner: EnvironmentOwner, environment: string, kind: string, title: string): Promise<void> {
     const link = machineInstallsClis(owner.endpointId) ? transportFor(owner.endpointId) : null;
     if (link === null) {
         return;
     }
     try {
-        receiveStatus(owner.endpointId, await link.request('environment.install', { projectId: owner.projectId, kind }));
+        receiveStatus(owner.endpointId, await link.request('environment.install', { projectId: owner.projectId, environment, kind }));
     } catch (e) {
         useToasts.getState().show({ kind: 'error', title: i18next.t('shell:environment.installFailed', { cli: title }), description: messageOf(e) });
     }
@@ -162,34 +162,29 @@ export async function bindEnvironment(owner: EnvironmentOwner, environment: stri
     receiveStatus(owner.endpointId, status);
 }
 
-/*
- * Asks the machine and takes in its answer, `starting` or `stopping`; how it ends arrives as `environment.changed`. A
- * rebuild or removal goes as `environment.manage`, which a machine from before it does not answer. A refusal rejects.
- */
-export async function requestControl(owner: EnvironmentOwner, action: EnvironmentAction): Promise<void> {
+/* Asks the machine and takes in its answer, `starting` or `stopping`; how it ends arrives as `environment.changed`. A refusal rejects. */
+async function requestControl(owner: EnvironmentOwner, action: EnvironmentControlAction): Promise<void> {
     const link = linkOf(owner);
     if (link === null) {
         throw new Error(i18next.t('shell:environment.unsupported'));
     }
-    const status = isManageAction(action)
-        ? await manageLink(owner, link).request('environment.manage', { projectId: owner.projectId, action })
-        : await link.request('environment.control', { projectId: owner.projectId, action });
-    receiveStatus(owner.endpointId, status);
+    receiveStatus(owner.endpointId, await link.request('environment.control', { projectId: owner.projectId, action }));
 }
 
-function isManageAction(action: EnvironmentAction): action is EnvironmentManageAction {
-    return action === 'rebuild' || action === 'remove';
-}
-
-function manageLink(owner: EnvironmentOwner, link: Transport): Transport {
-    if (!machineManagesEnvironments(owner.endpointId)) {
+/*
+ * A rebuild or removal of `environment`, the one the person was asked about: the machine refuses it once the project is
+ * bound to another. Answered as a control is, and never sent to a machine from before it.
+ */
+export async function requestManage(owner: EnvironmentOwner, environment: string, action: EnvironmentManageAction): Promise<void> {
+    const link = machineManagesEnvironments(owner.endpointId) ? linkOf(owner) : null;
+    if (link === null) {
         throw new Error(i18next.t('shell:environment.unsupported'));
     }
-    return link;
+    receiveStatus(owner.endpointId, await link.request('environment.manage', { projectId: owner.projectId, environment, action }));
 }
 
 /* The project on screen's environment, with a failure shown as a toast. */
-export async function controlEnvironment(action: EnvironmentAction): Promise<void> {
+export async function controlEnvironment(action: EnvironmentControlAction): Promise<void> {
     const owner = environmentProject();
     if (owner === null || linkOf(owner) === null) {
         return;

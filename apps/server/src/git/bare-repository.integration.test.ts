@@ -1,10 +1,11 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test';
+import { expect } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileExists } from '@adecore/utils/fs';
 import { MachineHome } from '../disk/machine-home.ts';
 import { forgetSearchCache, listSearchableFiles } from '../fs/search.ts';
+import { afterAll, beforeAll, beforeEach, test } from '../testing/machine-test.ts';
 import { GitActions } from './actions.ts';
 import { Checkpoints } from './checkpoints.ts';
 import { repositoryRoot, runGit, streamGit } from './run.ts';

@@ -5,7 +5,7 @@ import { checkCwd } from '../agent-calls/project-paths.ts';
 import type { DatabasePlace } from '../database/agent-databases.ts';
 import { locateFile } from '../fs/locate.ts';
 import { cachedRepos } from '../git/repo-cache.ts';
-import { git, toplevel, GitError } from '../git/run.ts';
+import { git, GitError, toplevel } from '../git/run.ts';
 import { UiSourceAccessSchema, type UiSourceAccess } from './ui-access.ts';
 import { onUiDisk, uiDiskOf, type UiDisk } from './ui-disk.ts';
 import type { UiSourceHosts } from './ui-sources.ts';
@@ -146,7 +146,7 @@ async function locatedPath(place: LinkPlace, access: UiSourceAccess, wanted: str
     if (disk.path.isAbsolute(wanted) || (await disk.exists(own))) {
         return own;
     }
-    if (disk.fs.key !== 'machine') {
+    if (disk.fs.place.kind !== 'machine') {
         // Inside an environment the project folder is the one other place tried; its checkouts are listed by git there.
         const inFolder = disk.path.resolve(place.folder, wanted);
         return (await disk.exists(inFolder)) ? inFolder : own;

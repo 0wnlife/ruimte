@@ -1,5 +1,6 @@
 import { isRecord } from '@adecore/utils/record';
 import type { LaunchConfigEnv } from '@ruimte/contracts';
+import { isInside } from '../disk/paths.ts';
 import { shellQuote } from '../shell-quote.ts';
 import { kindOfScript, MACHINE_DISK, portable, Unsupported, unsupported, type Built, type DetectDisk } from './detect.ts';
 
@@ -126,7 +127,7 @@ function build(configuration: Record<string, unknown>, name: string, root: strin
             return shellQuote(expanded);
         }
         // Only a path a variable made absolute is the project's to place; an argument that happens to start with a slash is not.
-        if (paths.isAbsolute(expanded) && paths.within(folder, expanded)) {
+        if (paths.isAbsolute(expanded) && isInside(paths, folder, expanded)) {
             const below = portable(paths.relative(cwd, expanded), paths.sep) || '.';
             // A bare name would be looked up on the PATH instead of in the working folder.
             return shellQuote(executable && !below.includes('/') ? `./${below}` : below);
@@ -153,7 +154,7 @@ function build(configuration: Record<string, unknown>, name: string, root: strin
             ...(env === undefined ? {} : { env })
         },
         detail: type,
-        outside: variables.outside || !paths.within(folder, cwd)
+        outside: variables.outside || !isInside(paths, folder, cwd)
     };
 }
 

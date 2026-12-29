@@ -62,6 +62,8 @@ export interface ComponentProfile {
      */
     settings?(context: LaunchContext, path?: string): Record<string, unknown>;
     env?: Record<string, string>;
+    /* The variables of a server of a person's own, which their save approved. */
+    approvedEnv?: Record<string, string>;
     /* A server told that the client pulls diagnostics stops pushing them, so the daemon asks for them (`textDocument/diagnostic`). */
     pullDiagnostics?: boolean;
     /* Starts the first time code actions are asked for a document it serves, and is asked for code actions only; its diagnostics are never shown. */
@@ -715,9 +717,9 @@ export function alongsideKindsForPath(storedPath: string): Array<[CatalogKind, {
 
 /* What a project says about itself, as far as an addition needs to know. */
 export interface ProjectFacts {
-    folder: string;
     packageJson: string | null;
-    exists(path: string): Promise<boolean>;
+    /* Whether the project's folder holds a file of this name. */
+    has(file: string): Promise<boolean>;
     /* The files of a name in the folder and the folders below it, `depth` folders down (`manifests.ts`). */
     find?(file: string, depth: number): Promise<string[]>;
 }
@@ -755,7 +757,7 @@ export async function activates(profile: { activation?: Activation }, facts: Pro
     if (packageJsonHas(facts.packageJson, activation)) {
         return true;
     }
-    if ((await Promise.all(activation.files.map((file) => facts.exists(join(facts.folder, file))))).some(Boolean)) {
+    if ((await Promise.all(activation.files.map((file) => facts.has(file)))).some(Boolean)) {
         return true;
     }
     const { deeper } = activation;

@@ -23,7 +23,8 @@ import {
     type DesignFiles,
     type ProjectView
 } from '@ruimte/contracts';
-import { hostFs, readAll, type ProjectFs } from '../disk/project-fs.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import { readAll, type ProjectFs } from '../disk/project-fs.ts';
 import { looksLikeSvg, sniffMime } from '../disk/sniff.ts';
 import { decodeWhole, inspect, looksBinary, readServedFile, SERVED_TEXT_MIME, SNIFF_BYTES } from './read.ts';
 
@@ -48,7 +49,7 @@ type PathFlavor = ProjectFs['path'];
 
 /* The path flavor of a project: the machine's, or the one of the environment it lives in. */
 function pathsOf(project: DesignProject): PathFlavor {
-    return project.fs === undefined || project.fs.key === 'machine' ? machinePaths : project.fs.path;
+    return project.fs === undefined || project.fs.place.kind === 'machine' ? machinePaths : project.fs.path;
 }
 
 function withinIn(paths: PathFlavor, folder: string, path: string): boolean {
@@ -284,7 +285,7 @@ function folderFilesInside(fs: ProjectFs, projectFolder: string, folder: string)
  * cannot be built. `fs` is the file system the project lives on, so a design inside an environment is read there.
  */
 export async function assembleDesignPage(projectFolder: string, page: DesignPageAt, fs: ProjectFs = hostFs): Promise<string> {
-    const files = fs.key === 'machine' ? await folderFiles(projectFolder, page.folder) : folderFilesInside(fs, projectFolder, page.folder);
+    const files = fs.place.kind === 'machine' ? await folderFiles(projectFolder, page.folder) : folderFilesInside(fs, projectFolder, page.folder);
 
     return inlineDesignPage(files, page.file);
 }

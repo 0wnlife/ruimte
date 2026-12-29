@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeWatch } from '@adecore/agents/testing';
 import { emptyCanvasView, type ProjectContent } from '@ruimte/contracts';
-import { hostFs } from '../disk/project-fs.ts';
-import { insideWorktreeRoot, LocationNotReady, locationKey, type InsideLocation, type ProjectFsSource } from '../environments/location.ts';
-import { FakeProjectFs } from '../testing/fake-project-fs.ts';
+import { insideTrashOf } from '../disk/inside-trash.ts';
+import { insideWorktreeRoot, locationKey } from '../environments/location.ts';
+import { FakeInstance } from '../testing/fake-instance.ts';
+import { settle } from '../testing/settle.ts';
 import type { SessionEvent } from '../wire.ts';
+import { DrawingStore } from './drawing-store.ts';
 import { projectOverlays } from './overlays.ts';
 import { projectLinks } from './project-file-test-helpers.ts';
 import { ProjectStore } from './project-store.ts';
@@ -16,55 +18,9 @@ const PLACE = { environment: 'docker/container', instance: 'c1' };
 const LOCATION = { ...PLACE, title: 'web' };
 const PATH = '/workspaces/web';
 
-/* One instance whose readiness a test turns, and whose guest is a file system in memory. */
-class FakeSource implements ProjectFsSource {
-    ready = true;
-    readonly admitted: string[] = [];
-    readonly prepared: string[] = [];
-    readonly inside = new FakeProjectFs({ key: locationKey(PLACE) });
-    private readonly listeners = new Set<(key: string) => void>();
-
-    fsAt(location: InsideLocation | null) {
-        if (location === null) {
-            return hostFs;
-        }
-        if (!this.ready || locationKey(location) !== locationKey(PLACE)) {
-            throw new LocationNotReady('it is stopped');
-        }
-        return this.inside;
-    }
-
-    async admit(location: InsideLocation, path: string): Promise<void> {
-        this.fsAt(location);
-        this.admitted.push(path);
-    }
-
-    prepareAt(location: InsideLocation): void {
-        this.prepared.push(locationKey(location));
-    }
-
-    readyAt(location: InsideLocation): boolean {
-        return this.ready && locationKey(location) === locationKey(PLACE);
-    }
-
-    readonly worktreeRootOf = (_place: string, path: string): string => insideWorktreeRoot(path);
-
-    onReadyChange(listener: (key: string) => void): () => void {
-        this.listeners.add(listener);
-        return () => this.listeners.delete(listener);
-    }
-
-    turn(ready: boolean): void {
-        this.ready = ready;
-        for (const listener of this.listeners) {
-            listener(locationKey(PLACE));
-        }
-    }
-}
-
 let root: string;
 let home: string;
-let source: FakeSource;
+let source: FakeInstance;
 let watch: FakeWatch;
 let store: ProjectStore;
 let events: SessionEvent[];
@@ -72,7 +28,7 @@ let events: SessionEvent[];
 beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'ruimte-located-'));
     home = join(root, 'home');
-    source = new FakeSource();
+    source = new FakeInstance(PLACE);
     source.inside.seed({ [`${PATH}/README.md`]: 'hello' });
     watch = new FakeWatch();
     store = new ProjectStore(home, projectLinks(), projectOverlays(home), watch);
@@ -104,6 +60,7 @@ describe('a project that lives in an environment', () => {
         expect(source.inside.text(`${PATH}/.ruimte/private/project.json`)).toContain('"rev"');
         expect(source.inside.text(`${PATH}/.ruimte/.gitignore`)).toContain('private/');
         expect(store.locationOf(opened.summary.projectId)).toEqual(LOCATION);
+        expect(store.machineFolderOf(opened.summary.projectId)).toBeNull();
         expect(store.locatedProjects()).toEqual([{ projectId: opened.summary.projectId, location: LOCATION, folder: PATH }]);
         expect(await Bun.file(join(PATH, '.ruimte', 'project.json')).exists()).toBe(false);
     });
@@ -148,6 +105,105 @@ describe('a project that lives in an environment', () => {
         const read = await store.read(projectId);
         expect(read.views[0]?.name).toBe('Renamed');
         await expect(store.save(projectId, opened.document.rev + 1, content('web'))).rejects.toMatchObject({ code: 'rev-conflict' });
+    });
+
+    test('an open project saves and hears outside edits again once its instance was replaced', async () => {
+        const opened = await openInside();
+        const projectId = opened.summary.projectId;
+        const rev = await store.save(projectId, opened.document.rev, content('web'), ['main']);
+
+        source.stop();
+        await expect(store.save(projectId, rev, content('web'))).rejects.toMatchObject({ code: 'environment-not-ready' });
+        source.start();
+
+        const saved = await store.save(projectId, rev, content('web'));
+        expect(saved).toBe(rev + 1);
+        await store.revision(projectId);
+
+        const shared = source.inside.text(`${PATH}/.ruimte/project.json`)!;
+        source.inside.seed({ [`${PATH}/.ruimte/project.json`]: shared.replace('"Main"', '"Renamed"') });
+        source.inside.touch(`${PATH}/.ruimte/project.json`);
+        await watch.settle();
+        expect((await store.read(projectId)).views[0]?.name).toBe('Renamed');
+    });
+
+    test('an edit made while the instance was away is taken in as soon as it is ready', async () => {
+        const opened = await openInside();
+        const projectId = opened.summary.projectId;
+        const rev = await store.save(projectId, opened.document.rev, content('web'), ['main']);
+        const shared = source.inside.text(`${PATH}/.ruimte/project.json`)!;
+
+        source.stop();
+        source.inside.seed({ [`${PATH}/.ruimte/project.json`]: shared.replace('"Main"', '"Renamed"') });
+        source.start();
+
+        expect(await store.revision(projectId)).toBe(rev + 1);
+        expect((await store.read(projectId)).views[0]?.name).toBe('Renamed');
+    });
+
+    test('a drawing open on screen saves and hears outside edits again once its instance was replaced', async () => {
+        const links = projectLinks();
+        const projects = new ProjectStore(home, links, projectOverlays(home), watch);
+        const drawings = new DrawingStore(projects, watch);
+        links.viewFiles = () => [drawings];
+        projects.useFiles(source);
+        const { summary, document } = await projects.openProject({ folder: PATH, location: LOCATION });
+        await projects.save(summary.projectId, document.rev, { name: 'web', color: '#123456', views: [{ kind: 'drawing', id: 'view', name: 'View' }] });
+        await drawings.open(summary.projectId, 'view', 'c1');
+
+        source.stop();
+        source.start();
+        // Behind the watching in the project's own turn.
+        await projects.read(summary.projectId);
+        expect(await drawings.save(summary.projectId, 'view', 0, { elements: [] })).toBe(1);
+
+        const file = `${PATH}/.ruimte/private/drawings/view.json`;
+        source.inside.seed({ [file]: source.inside.text(file)!.replace('"rev": 1', '"rev": 9') });
+        source.inside.touch(file);
+        await watch.settle();
+        await expect(drawings.save(summary.projectId, 'view', 1, { elements: [] })).rejects.toMatchObject({ code: 'rev-conflict' });
+        expect(await drawings.save(summary.projectId, 'view', 9, { elements: [] })).toBe(10);
+        projects.closeAll();
+        drawings.closeAll();
+    });
+
+    test('a project of an instance that was not ready at the start is indexed once it is', async () => {
+        const opened = await openInside();
+        const projectId = opened.summary.projectId;
+        await store.save(projectId, opened.document.rev, content('web'), ['main']);
+        store.closeAll();
+
+        const restarted = new ProjectStore(home, projectLinks(), projectOverlays(home), watch);
+        source.stop();
+        restarted.useFiles(source);
+        await restarted.warmIndex();
+        expect(restarted.index.has(projectId)).toBe(false);
+
+        source.start();
+        // Behind the reading in the project's own turn.
+        await restarted.read(projectId);
+        expect(restarted.index.has(projectId)).toBe(true);
+        restarted.closeAll();
+    });
+
+    test('a save whose guest ended after its intent was written keeps what it bound, since the next read recovers it', async () => {
+        const opened = await openInside();
+        const projectId = opened.summary.projectId;
+        const other = 'machine-two';
+        const main = emptyCanvasView('main', 'Main');
+        const node = { id: 'node-1', kind: 'terminal' as const, x: 0, y: 0, w: 400, h: 300, title: 'Shell', machine: other };
+        const write = source.inside.write.bind(source.inside);
+        source.inside.write = async (path, bytes, options) => {
+            await write(path, bytes, options);
+            if (path.endsWith('pending-save.json')) {
+                source.stop();
+            }
+        };
+
+        await expect(
+            store.save(projectId, opened.document.rev, { name: 'web', color: '#123456', views: [{ ...main, nodes: [node] }] } as ProjectContent)
+        ).rejects.toBeDefined();
+        expect(store.remote.machineOf(projectId, 'node-1')).toBe(other);
     });
 
     test('an instance that is not ready refuses the open with the reason and starts nothing', async () => {
@@ -196,12 +252,72 @@ describe('a project that lives in an environment', () => {
         expect(source.inside.text('/workspaces/typo/.ruimte/project.json')).toBeNull();
     });
 
+    test('what was deleted inside goes from the trash of each root after its time, at an open and at a close', async () => {
+        const longAgo = '2001-01-01T00-00-00.000Z-0a1b2c3d';
+        const recent = '2026-01-30T00-00-00.000Z-0a1b2c3d';
+        const trashes = [PATH, insideWorktreeRoot(PATH)].map(insideTrashOf);
+        const fill = () => {
+            for (const trash of trashes) {
+                source.inside.seed({ [`${trash}/${longAgo}/old.txt`]: 'old', [`${trash}/${recent}/new.txt`]: 'new' });
+            }
+        };
+        const left = () => trashes.flatMap((trash) => [source.inside.exists(`${trash}/${longAgo}`), source.inside.exists(`${trash}/${recent}`)]);
+
+        const links = projectLinks();
+        links.now = () => Date.UTC(2026, 0, 31);
+        const projects = new ProjectStore(home, links, projectOverlays(home), watch);
+        projects.useFiles(source);
+
+        fill();
+        const { summary } = await projects.openProject({ folder: PATH, location: LOCATION });
+        await settle();
+        expect(left()).toEqual([false, true, false, true]);
+
+        fill();
+        await projects.closeProject(summary.projectId, 'c1');
+        expect(left()).toEqual([false, true, false, true]);
+    });
+
+    test('deleting it with its files leaves what the person deleted from it, still out of git', async () => {
+        const { summary } = await openInside();
+        const trashed = `${insideTrashOf(PATH)}/2026-01-01T00-00-00.000Z-0a1b2c3d/notes.txt`;
+        source.inside.seed({ [trashed]: 'mine' });
+
+        await store.delete(summary.projectId, true);
+
+        expect(source.inside.text(trashed)).toBe('mine');
+        expect(source.inside.text(`${PATH}/.ruimte/.gitignore`)).toContain('private/');
+        expect(source.inside.exists(`${PATH}/.ruimte/project.json`)).toBe(false);
+        expect(source.inside.exists(`${PATH}/.ruimte/private/project.json`)).toBe(false);
+    });
+
+    test('deleting it with its files leaves no folder of Ruimte behind when nothing was in its trash', async () => {
+        const { summary } = await openInside();
+
+        await store.delete(summary.projectId, true);
+
+        expect(source.inside.exists(`${PATH}/.ruimte`)).toBe(false);
+        expect(source.inside.text(`${PATH}/README.md`)).toBe('hello');
+    });
+
     test('a client holding it holds no folder on the machine', async () => {
         const opened = await openInside();
         store.hold('c1', opened.summary.projectId, { startsLaunches: false });
 
         expect(await store.heldFolders('c1')).toEqual([]);
-        expect(await store.holdsFolder('c1', PATH)).toBe(true);
+        expect(store.holdsProject('c1', opened.summary.projectId)).toBe(true);
+    });
+
+    test('a client holding a folder of the machine does not hold the project at the same path inside', async () => {
+        const folder = join(root, 'app');
+        await mkdir(folder);
+        source.inside.seed({ [`${folder}/README.md`]: '' });
+        const here = await store.openProject({ folder });
+        const inside = await store.openProject({ folder, location: LOCATION });
+        store.hold('c1', here.summary.projectId, { startsLaunches: false });
+
+        expect(store.holdsProject('c1', here.summary.projectId)).toBe(true);
+        expect(store.holdsProject('c1', inside.summary.projectId)).toBe(false);
     });
 
     test('a folder that is not there inside is refused, or made when asked', async () => {

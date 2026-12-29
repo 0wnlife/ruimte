@@ -2,9 +2,10 @@ import { join } from 'node:path';
 import type { AgentEvent } from '@adecore/agents/host';
 import { type AgentKind, type ChatToolItem, type ChatTurnItem, PROVENANCE_LIMITS, type ProvenanceCommit, type ProvenanceCommitChat } from '@ruimte/contracts';
 import { ClientSinks } from '../client-sinks.ts';
+import { pathsOf } from '../disk/paths.ts';
 import { realOfNearest } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
-import { verifyRev } from '../git/run.ts';
+import { verifyRev } from '../git/machine.ts';
 import type { MergedWorktree, MergeNotes } from '../git/worktree-merge.ts';
 import { mapLimited } from '../map-limited.ts';
 import type { SessionSink } from '../wire.ts';
@@ -264,7 +265,7 @@ export class CommitOrigins implements MergeNotes {
 
     private toolItem(chatId: string, turnId: string, item: ChatToolItem): void {
         const chat = this.options.chat(chatId);
-        const writes = chat === null ? [] : toolWrites(item, chat.cwd);
+        const writes = chat === null ? [] : toolWrites(item, chat.cwd, pathsOf(chat.cwd));
 
         if (writes.length === 0) {
             return;

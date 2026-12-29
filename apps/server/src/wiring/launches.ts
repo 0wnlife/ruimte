@@ -3,19 +3,21 @@ import { join } from 'node:path';
 import type { Worktree } from '@ruimte/contracts';
 import { checkCwd } from '../agent-calls/project-paths.ts';
 import { onProjectFs } from '../agent-calls/project-place.ts';
-import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import type { PlaceKey } from '../disk/place-key.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
 import { locationKey } from '../environments/location.ts';
 import { errorText } from '../error-text.ts';
+import { onMachine } from '../git/executor.ts';
 import type { PlacedWorktree } from '../git/placed-worktree.ts';
-import { GitError, MACHINE_GIT, onGit, pathInRepo } from '../git/run.ts';
+import { GitError, pathInRepo } from '../git/run.ts';
 import { WorktreeTestStore, gitWorktreeFiles } from '../git/worktree-tests.ts';
 import { AfterSettleLaunches, type AfterSettleDeps } from '../launches/after-settle.ts';
 import type { LaunchHost } from '../launches/agent-host.ts';
 import { agentLaunches } from '../launches/agent-host.ts';
 import { LaunchApprovalRequests } from '../launches/approval-requests.ts';
 import { BeforeStartLaunches } from '../launches/before-start.ts';
-import { probeInside } from '../launches/inside-probe.ts';
-import { tcpProbe } from '../launches/probe.ts';
+import { probeFrom } from '../launches/probe.ts';
 import { LaunchRunner, realClock } from '../launches/runner.ts';
 import { managerSessions } from '../launches/sessions.ts';
 import { LaunchError, LaunchStore } from '../launches/store.ts';
@@ -80,11 +82,11 @@ export function wireLaunches({ home, stores, agents, work, projects, later }: La
             throw e;
         }
     };
-    /* The `key` of the file system a project lives on, also while its instance is not ready. */
-    const placeOf = (projectId: string): string => {
+    /* The instance a project lives in, also while that is not ready; null for the machine. */
+    const placeOf = (projectId: string): PlaceKey | null => {
         const location = projects.locationOf(projectId);
 
-        return location === null ? 'machine' : locationKey(location);
+        return location === null ? null : locationKey(location);
     };
     /* What the ready instance a project lives in told of itself; null on the machine and while it is not ready. */
     const insideOf = (projectId: string): { home: string; network: string } | null => {
@@ -93,7 +95,7 @@ export function wireLaunches({ home, stores, agents, work, projects, later }: La
         return location === null ? null : later.environments().environments.insideOf(location);
     };
     // Git where the project lives, so the worktrees of a project inside are the ones there.
-    const worktreePaths = (folder: string, fs: ProjectFs): Promise<string[]> => onProjectFs(fs, () => later.git().checkouts.paths(folder));
+    const worktreePaths = (folder: string, fs: ProjectFs): Promise<string[]> => onProjectFs(fs, () => later.git().placed.checkouts.paths(folder));
     const store = new LaunchStore({
         projects: {
             folderOf,
@@ -134,15 +136,12 @@ export function wireLaunches({ home, stores, agents, work, projects, later }: La
             return checkCwd(folder, cwd, (inside) => worktreePaths(inside, fs), fs);
         },
         // A service inside listens on the environment's own loopback, so it is asked there.
-        probe: (host, port, projectId) => {
-            const folder = folderOf(projectId);
-            return projects.locationOf(projectId) === null || folder === null ? tcpProbe(host, port) : probeInside(fsOf(projectId), folder, host, port);
-        },
+        probe: (host, port, projectId) => probeFrom(fsOf(projectId), host, port),
         whereOf: (projectId) => {
             const place = placeOf(projectId);
 
             // An instance that is not ready starts nothing, so its own key stands for a network nobody asks for.
-            return { place, network: place === 'machine' ? 'machine' : (insideOf(projectId)?.network ?? place) };
+            return { place, network: place === null ? 'machine' : (insideOf(projectId)?.network ?? place) };
         },
         resolveEnv: (projectId, launchId, env) => secretStore.resolveEnv(projectId, launchId, env),
         // The ports are chosen for this machine, and a launch inside an environment listens on one of its own.
@@ -154,7 +153,7 @@ export function wireLaunches({ home, stores, agents, work, projects, later }: La
     /* The worktrees of the repository a project is in, asked with git where it lives; refused while its environment is not ready. */
     const worktreesOf = async (folder: string, projectId: string): Promise<Worktree[]> => {
         try {
-            const list = await onProjectFs(fsOf(projectId), () => later.git().worktrees.list(folder));
+            const list = await onProjectFs(fsOf(projectId), () => later.git().placed.worktrees.list(folder));
 
             return list.filter((worktree) => worktree.missing !== true);
         } catch (e) {
@@ -186,13 +185,13 @@ export function wireLaunches({ home, stores, agents, work, projects, later }: La
         },
         // Whoever listens asks git about the worktree, whose path the machine may have for another one.
         onPlace: (place, run) => {
-            if (place === 'machine') {
-                onGit(MACHINE_GIT, run);
+            if (place === null) {
+                onMachine(run);
                 return;
             }
             const located = projects.locatedProjects().find(({ location }) => locationKey(location) === place);
 
-            if (located !== undefined && later.environments().environments.readyAt(located.location)) {
+            if (located !== undefined && later.environments().environments.files.readyAt(located.location)) {
                 onProjectFs(fsOf(located.projectId), run);
             }
         },
@@ -273,13 +272,13 @@ export function wireLaunches({ home, stores, agents, work, projects, later }: La
      * Ruimte never starts an environment for them.
      */
     const { environments } = later.environments();
-    environments.onReadyChange((key) => {
+    environments.ready.onReadyChange((key) => {
         const located = projects.locatedProjects().filter(({ location }) => locationKey(location) === key);
         const ids = located.map(({ projectId }) => projectId);
         for (const projectId of ids) {
             store.closeProject(projectId);
         }
-        if (!located.some(({ location }) => environments.readyAt(location))) {
+        if (!located.some(({ location }) => environments.files.readyAt(location))) {
             return;
         }
         const open = new Set(projects.openProjectIds());

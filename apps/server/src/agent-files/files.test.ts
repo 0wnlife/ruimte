@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { READ_CHUNK } from '../disk/project-fs.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { AgentFiles } from './files.ts';
 
@@ -20,7 +21,7 @@ describe('the files of a caller whose project lives inside an environment', () =
         // The same path as the project inside, which on the machine is another folder.
         await mkdir(join(root, 'workspaces', 'app'), { recursive: true });
         await writeFile(join(root, 'workspaces', 'app', 'README.md'), 'not the one inside');
-        const inside = new FakeProjectFs({ key: 'test/box' }).seed({
+        const inside = new FakeProjectFs({ place: placeInside({ environment: 'test/box', instance: 'one' }) }).seed({
             '/workspaces/app/README.md': 'inside readme',
             '/workspaces/worktree/app/agent/out.txt': 'from the worktree',
             '/etc/passwd': 'root:x:0:0'
@@ -42,7 +43,7 @@ describe('the files of a caller whose project lives inside an environment', () =
 
     test('an opened file reads from any position in pieces, larger than one read of the port', async () => {
         const big = new Uint8Array(READ_CHUNK + 10).map((_, i) => i % 251);
-        const inside = new FakeProjectFs({ key: 'test/box' }).seed({ '/w/app/big.bin': big });
+        const inside = new FakeProjectFs({ place: placeInside({ environment: 'test/box', instance: 'one' }) }).seed({ '/w/app/big.bin': big });
         const files = await AgentFiles.inside(inside, '/w/app', [], []);
         const file = await files.open('big.bin');
         const into = Buffer.alloc(READ_CHUNK + 20);

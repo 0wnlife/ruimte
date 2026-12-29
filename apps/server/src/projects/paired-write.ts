@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import { hostFs, ProjectFsError, type FsStat, type ProjectFs } from '../disk/project-fs.ts';
+import { ProjectFsError } from '../disk/fs-error.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import type { FsStat, ProjectFs } from '../disk/project-fs.ts';
 import { makeFolder } from './project-disk.ts';
 import { PROJECT_WRITE_IO, textAt, writeChangedFiles, type ProjectWriteIO } from './project-write.ts';
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
     CANVAS_GRID,
@@ -298,48 +298,6 @@ describe('node new', () => {
         fx.knobs.worktrees = [fx.folder, fx.worktree];
         const listed = await fx.invoke('node_new', { kind: 'terminal', cwd: fx.outside });
         expect(listed.lines).toEqual([listed.lines[0]!, `folder\t${fx.folder}`, `worktree\t${fx.worktree}`]);
-    });
-
-    test('a caller a person placed in another project makes its nodes run there: path and cwd judged against that folder, placement inherited', async () => {
-        const other = join(fx.outside, 'other');
-        await mkdir(join(other, 'src'), { recursive: true });
-        await writeFile(join(other, 'src', 'other.ts'), '');
-        const otherId = (await fx.store.openProject({ folder: other })).summary.projectId;
-        fx.store.release(otherId);
-        await fx.store.placed.bind(fx.projectId, new Map([['term-1', otherId]]), new Set(['term-1']));
-
-        expect((await fx.invoke('node_new', { kind: 'terminal', cwd: fx.folder })).lines[0]).toStartWith('refused\tcwd-outside-project\t');
-        const terminal = await madeId(fx.invoke('node_new', { kind: 'terminal', cwd: 'src' }));
-        expect((await fx.nodeOnDisk(terminal))?.cwd).toBe(join(other, 'src'));
-        expect(fx.store.placementOf(terminal)).toEqual({ projectId: otherId, folder: other });
-        // It stands on the caller's canvas, with its line, as any node it makes does.
-        expect((await fx.canvasOnDisk()).edges.some((edge) => edge.from === 'term-1' && edge.to === terminal)).toBe(true);
-
-        const file = await madeId(fx.invoke('node_new', { kind: 'file', path: 'src/other.ts' }));
-        expect(await fx.nodeOnDisk(file)).toMatchObject({ path: join(other, 'src', 'other.ts'), title: 'other.ts' });
-        expect(fx.store.placed.projectOf(fx.projectId, file)).toBe(otherId);
-
-        const json = await fx.invoke('node_new', {
-            json: JSON.stringify([
-                { kind: 'note', text: 'a' },
-                { kind: 'terminal', cwd: 'src' }
-            ])
-        });
-        const ids = json.lines.map((line) => line.split('\t')[0]!);
-        expect(ids.map((id) => fx.store.placed.projectOf(fx.projectId, id))).toEqual([otherId, otherId]);
-    });
-
-    test('a caller placed in a project this machine no longer knows makes no node', async () => {
-        await fx.store.placed.bind(fx.projectId, new Map([['term-1', 'gone-project']]), new Set(['term-1']));
-        const before = await fx.onDisk();
-        expect((await fx.invoke('node_new', { kind: 'note', text: 'a' })).lines[0]).toStartWith('refused\tplaced-project-gone\t');
-        expect((await fx.onDisk()).rev).toBe(before.rev);
-    });
-
-    test('a caller of the canvas project alone binds its nodes nowhere', async () => {
-        const id = await madeId(fx.invoke('node_new', { kind: 'terminal', cwd: 'src' }));
-        expect(fx.store.placementOf(id)).toBeNull();
-        expect(fx.store.placed.nodesOf(fx.projectId)).toEqual({});
     });
 
     test('a full canvas is refused with what is on it and what was asked, and nothing is written', async () => {

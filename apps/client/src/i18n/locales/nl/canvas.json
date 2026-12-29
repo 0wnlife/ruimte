@@ -317,17 +317,6 @@
         "failed": "Kon de standaardgrootte van {{kind}}-nodes niet wijzigen",
         "resetFailed": "Kon de grootte van {{kind}}-nodes niet terugzetten"
     },
-    "runsIn": {
-        "menu": "Uitvoeren in project",
-        "none": "Geen ander project",
-        "noneTip": "Open een ander project op deze machine om er een node in uit te voeren",
-        "pill": "Draait in {{project}}, in {{folder}}, met zijn worktrees en omgeving",
-        "pillGone": "Draait in een project dat deze machine niet meer kent, dus start er niets",
-        "frame": "Draait in {{project}}",
-        "refused": "Een node kon niet in dat project draaien, dus draait hij weer in dit project",
-        "canvasProject": "Het project van dit canvas",
-        "started": "Hij is al gestart waar hij nu draait, en zijn werk zou achterblijven. Start in plaats daarvan een nieuwe node in het andere project."
-    },
     "remote": {
         "offline": "{{machine}} antwoordt niet. Misschien slaapt hij.",
         "retrying": "Opnieuw verbinding maken met {{machine}}…",

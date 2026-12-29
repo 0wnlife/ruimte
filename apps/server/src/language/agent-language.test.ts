@@ -99,10 +99,10 @@ function rig(options: RigOptions = {}): Rig {
                     ]
                 }) as never,
             programOf: () => options.program ?? null,
-            cachedWorkspaceProblems: () => options.workspace ?? { servers: [], pulled: true, files: 0, reports: [] }
+            cachedWorkspaceProblems: () => options.workspace ?? { servers: [], pulled: true, files: 0, reports: [] },
+            readProjectText: async () => text
         },
-        sql: { fileContext: async () => context },
-        readText: async () => text
+        sql: { fileContext: async () => context }
     });
     return { agent, asked };
 }
@@ -158,6 +158,11 @@ describe('the language tool of an agent', () => {
     test('a server that is not installed, down or still starting is said plainly, and a file nothing serves too', async () => {
         await expect(rig({ servers: [{ kind: 'sql-native', state: 'not-installed' }] }).agent.diagnostics(PLACE, 'c', '/work/a.sql')).rejects.toMatchObject({
             code: 'language-server-not-installed'
+        });
+        const inside = { kind: 'sql-native', state: 'not-installed', missingInside: 'sql-language-server is not installed in Box' } as const;
+        await expect(rig({ servers: [inside] }).agent.diagnostics(PLACE, 'c', '/work/a.sql')).rejects.toMatchObject({
+            code: 'language-server-not-installed',
+            message: 'The sql-native language server does not run where this project lives. sql-language-server is not installed in Box'
         });
         await expect(
             rig({ servers: [{ kind: 'sql-native', state: 'crashed', message: 'exited' }] }).agent.diagnostics(PLACE, 'c', '/work/a.sql')

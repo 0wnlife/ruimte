@@ -2,6 +2,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeWatch } from '@adecore/agents/testing';
+import { machineService } from '../src/git/machine.ts';
 import { GitStatusWatcher } from '../src/git/status-watcher.ts';
 import { gitIn, initRepo } from '../src/git/test-repo.ts';
 import { recordGitSpawns } from './measure-helpers.ts';
@@ -62,7 +63,7 @@ try {
     await gitIn(repo, ['worktree', 'add', '--quiet', '-b', 'other', other]);
 
     const fake = new FakeWatch();
-    const first = new GitStatusWatcher(process.platform, fake);
+    const first = machineService(new GitStatusWatcher(process.platform, fake));
 
     await measure('git.status, first of the daemon', async () => {
         await first.status(repo);
@@ -75,7 +76,7 @@ try {
     });
     first.detachAll('c1');
 
-    const wave = new GitStatusWatcher(process.platform, fake);
+    const wave = machineService(new GitStatusWatcher(process.platform, fake));
 
     await measure(`git.watch with status, ${CLIENTS} clients at once`, async () => {
         await Promise.all(Array.from({ length: CLIENTS }, (_, i) => watchAndStatus(wave, `c${i}`, repo)));
@@ -88,7 +89,7 @@ try {
         wave.detachAll(`c${i}`);
     }
 
-    const live = new GitStatusWatcher(process.platform);
+    const live = machineService(new GitStatusWatcher(process.platform));
 
     await watchAndStatus(live, 'main', repo);
     await watchAndStatus(live, 'other', other);

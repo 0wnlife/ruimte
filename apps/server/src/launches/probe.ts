@@ -1,27 +1,24 @@
-import { connect } from 'node:net';
+import { hostFs } from '../disk/host-fs.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
 
 // A server that binds 0.0.0.0, :: or only one of the two loopbacks answers on one of these.
 const LOOPBACKS = ['127.0.0.1', '::1'];
 
-/* The addresses to try for the host of a launch's URL, on the machine and inside an environment alike. */
-export function addressesOf(host: string): string[] {
-    return ['localhost', '0.0.0.0', '::', '127.0.0.1', '::1'].includes(host) ? LOOPBACKS : [host];
-}
+// Short, since the runner asks again every `PROBE_INTERVAL_MS` until the service answers.
+const PROBE_TIMEOUT_MS = 1_000;
 
-function connects(host: string, port: number): Promise<boolean> {
-    return new Promise((resolve) => {
-        const socket = connect({ host, port, timeout: 1_000 });
-        const done = (open: boolean): void => {
-            socket.destroy();
-            resolve(open);
-        };
-        socket.once('connect', () => done(true));
-        socket.once('timeout', () => done(false));
-        socket.once('error', () => done(false));
-    });
-}
+/*
+ * Whether a service answers where `fs` is: one inside an environment listens on the loopback there, which the machine's
+ * does not reach. An environment that is gone answers nothing, like a service that is.
+ */
+export async function probeFrom(fs: Pick<ProjectFs, 'connect'>, host: string, port: number): Promise<boolean> {
+    const addresses = ['localhost', '0.0.0.0', '::', ...LOOPBACKS].includes(host) ? LOOPBACKS : [host];
+    const answers = await Promise.all(addresses.map((address) => fs.connect(address, port, { timeoutMs: PROBE_TIMEOUT_MS }).catch(() => false)));
 
-export async function tcpProbe(host: string, port: number): Promise<boolean> {
-    const answers = await Promise.all(addressesOf(host).map((address) => connects(address, port)));
     return answers.includes(true);
+}
+
+/* `probeFrom` on the machine. */
+export function tcpProbe(host: string, port: number): Promise<boolean> {
+    return probeFrom(hostFs, host, port);
 }

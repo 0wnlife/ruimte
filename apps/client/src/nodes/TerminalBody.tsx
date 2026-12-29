@@ -339,6 +339,12 @@ function TerminalSession({ id, endpointId, viewRef, onFileLinkHover, onFailure }
     const [sessions] = useState(() => sessionClientFor(endpointId));
     const [spec] = useState(() => readNodeHost(id));
     const [cwd] = useState(() => spec?.cwd ?? useProject.getState().current?.folder ?? undefined);
+    // The project is one of the machine the window is on, which a node that runs elsewhere is not.
+    const [projectId] = useState(() => {
+        const { current, currentEndpointId } = useProject.getState();
+
+        return currentEndpointId === endpointId ? current?.projectId : undefined;
+    });
     const fontSize = useSettings((s) => s.fontSize);
     const lineHeight = useSettings((s) => s.terminalLineHeight);
 
@@ -372,7 +378,7 @@ function TerminalSession({ id, endpointId, viewRef, onFileLinkHover, onFailure }
         // An agent says which CLI and how; the daemon turns that into the line the shell gets.
         const agent = spec?.provider ? { kind: spec.provider, runtimeMode: spec.runtimeMode, resume: spec.resume, account: spec.account } : undefined;
         sessions
-            .open(id, { cwd, command: spec?.command, agent }, fittedGrid(view))
+            .open(id, { cwd, projectId, command: spec?.command, agent }, fittedGrid(view))
             .then((result) => {
                 if (!cancelled && result) {
                     view.followGrid({ cols: result.cols, rows: result.rows });
@@ -401,7 +407,7 @@ function TerminalSession({ id, endpointId, viewRef, onFileLinkHover, onFailure }
             unregister();
             void sessions.detach(id);
         };
-    }, [sessions, endpointId, id, viewRef, onFailure, spec, cwd]);
+    }, [sessions, endpointId, id, viewRef, onFailure, spec, cwd, projectId]);
 
     if (!sessions) {
         return null;

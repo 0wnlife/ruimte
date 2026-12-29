@@ -1,7 +1,6 @@
 import { posix } from 'node:path';
 import { ClientSinks } from '../client-sinks.ts';
-import type { Unwatch } from '../disk/project-fs.ts';
-import { MAX_CHANGED_PATHS } from '../disk/shared-watch.ts';
+import type { FsBurst, Unwatch } from '../disk/project-fs.ts';
 import type { SessionSink } from '../wire.ts';
 import type { InsidePlace } from './inside-place.ts';
 import { forgetInsideListings } from './inside-search.ts';
@@ -14,7 +13,7 @@ interface InsideWatch {
 
 /*
  * The folders of projects inside environments a client is looking at, watched through the file guest, which
- * coalesces a burst into one call. Each burst is one `fs.changed` that names the project, so a client never takes
+ * coalesces a burst into one call and names no paths of one too large. Each burst is one `fs.changed` that names the project, so a client never takes
  * a path inside for the same path on the machine.
  */
 export class InsideWatcher {
@@ -31,25 +30,44 @@ export class InsideWatcher {
         const key = `${place.projectId}\0${root}`;
         const own = this.watches.get(clientId) ?? new Map<string, InsideWatch>();
 
-        if (own.has(key)) {
-            return;
-        }
         this.watches.set(clientId, own);
 
-        const stop = place.fs.watch(root, { recursive: true }, (paths) => {
-            forgetInsideListings(place.fs.key);
+        const watch: InsideWatch = {
+            root,
+            projectId: place.projectId,
+            stop: place.fs.watch(
+                root,
+                { recursive: true },
+                {
+                    onChange: (burst) => {
+                        forgetInsideListings(place.fs.place);
+                        this.tell(clientId, watch, burst);
+                    },
+                    // What changed since is not known. The client hears so once, and its next request opens a new watch.
+                    onEnd: () => {
+                        if (own.get(key) === watch) {
+                            own.delete(key);
+                            forgetInsideListings(place.fs.place);
+                            this.tell(clientId, watch, { kind: 'overflow' });
+                        }
+                    }
+                }
+            )
+        };
 
-            const changed = paths.map((changedPath) => posix.resolve(root, changedPath));
-            const folders = [...new Set(changed.map((changedPath) => (changedPath === root ? root : posix.dirname(changedPath))))].sort();
-            const named = changed.length > MAX_CHANGED_PATHS ? undefined : [...new Set(changed)].sort();
+        // The one before may be on an earlier file guest, or in a folder that was made anew.
+        own.get(key)?.stop();
+        own.set(key, watch);
+    }
 
-            this.sinks.to(clientId, {
-                event: 'fs.changed',
-                payload: { root, paths: folders, ...(named === undefined ? {} : { changedPaths: named }), projectId: place.projectId }
-            });
+    private tell(clientId: string, { root, projectId }: InsideWatch, burst: FsBurst): void {
+        const changed = burst.kind === 'paths' ? burst.changes.map(({ path }) => posix.resolve(root, path)) : [root];
+        const folders = [...new Set(changed.map((path) => (path === root ? root : posix.dirname(path))))].sort();
+
+        this.sinks.to(clientId, {
+            event: 'fs.changed',
+            payload: { root, paths: folders, ...(burst.kind === 'paths' ? { changedPaths: [...new Set(changed)].sort() } : {}), projectId }
         });
-
-        own.set(key, { projectId: place.projectId, root, stop });
     }
 
     /* Whether there was such a watch to stop. */

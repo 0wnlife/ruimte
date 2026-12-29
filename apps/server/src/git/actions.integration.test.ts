@@ -1,7 +1,8 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { describe, expect } from 'bun:test';
 import { appendFile, chmod, cp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { GitActionPayload, GitActionPhase } from '@ruimte/contracts';
+import { afterAll, afterEach, beforeAll, beforeEach, test } from '../testing/machine-test.ts';
 import { GitActions } from './actions.ts';
 import { readLog } from './log.ts';
 import { listRefs } from './refs.ts';

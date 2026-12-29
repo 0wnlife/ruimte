@@ -4,6 +4,8 @@ import { ToolRefusal } from '@adecore/agents/context';
 import { isWithin } from '@adecore/utils/path';
 import { outsidePath } from '../agent-calls/project-paths.ts';
 import { tempFolders } from '../disk/agent-folders.ts';
+import { orUnseen } from '../disk/fs-error.ts';
+import { isInside } from '../disk/paths.ts';
 import { READ_CHUNK, type ProjectFs } from '../disk/project-fs.ts';
 import { realOrNull } from '../disk/real-path.ts';
 import type { ImageFiles } from './visual-images.ts';
@@ -121,9 +123,7 @@ export class AgentFiles {
             ...new Set((await Promise.all(paths.map(realOrNull))).filter((root): root is string => root !== null))
         ];
         const insideRoots = [
-            ...new Set(
-                (await Promise.all([folder, ...worktrees].map((path) => fs.realpath(path).catch(() => null)))).filter((root): root is string => root !== null)
-            )
+            ...new Set((await Promise.all([folder, ...worktrees].map((path) => orUnseen(fs.realpath(path))))).filter((root): root is string => root !== null))
         ];
         const roots = await real(callerFolders);
 
@@ -261,19 +261,14 @@ export class AgentFiles {
         const { fs } = inside;
         const resolved = fs.path.resolve(inside.folder, path);
         const notFile = () => new ToolRefusal('bad-path', `${resolved} is no file; a path is resolved against the project folder unless it is absolute`);
-        const real = await fs.realpath(resolved).catch(() => null);
-        const info = real === null ? null : await fs.stat(real).catch(() => null);
+        const real = await orUnseen(fs.realpath(resolved));
+        const info = real === null ? null : await orUnseen(fs.stat(real));
 
         if (real === null || info === null || info.kind !== 'file') {
             throw notFile();
         }
 
-        const within = (root: string): boolean => {
-            const rest = fs.path.relative(root, real);
-            return rest !== '..' && !rest.startsWith(`..${fs.path.sep}`) && !fs.path.isAbsolute(rest);
-        };
-
-        if (!inside.roots.some(within)) {
+        if (!inside.roots.some((root) => isInside(fs.path, root, real))) {
             throw new ToolRefusal(
                 'path-outside',
                 `${await outsidePath(resolved, real, fs)} outside the folders a tool reads from: the project folder, its worktrees and your chat folder`,

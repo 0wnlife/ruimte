@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
 import { lutimes } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
 import { isNotFound } from '@adecore/utils/errors';
 import { ICON_MAX_BYTES, UNKNOWN_KIND, ViewImageSchema, viewImageOf, type ProjectView, type ViewImage, type ViewImageVariant } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
-import { hostFs, ProjectFsError, type FsErrorCode, type ProjectFs } from '../disk/project-fs.ts';
+import { ProjectFsError, type FsErrorCode } from '../disk/fs-error.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import { pathsOf } from '../disk/paths.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
 import { namesIn, onMachine, removeFile, writeWhole } from './project-disk.ts';
 import { ProjectError } from './project-error.ts';
 import { ICON_EXTENSION_BY_MIME, privateDirOf, type ViewSides } from './project-files.ts';
@@ -35,7 +37,8 @@ function knownFile(name: string): ViewImageVariant | null {
 }
 
 export function viewIconsDirOf(documentPath: string, side: ViewIconSide): string {
-    return join(side === 'shared' ? dirname(documentPath) : privateDirOf(documentPath), VIEW_ICONS_DIR);
+    const paths = pathsOf(documentPath);
+    return paths.join(side === 'shared' ? paths.dirname(documentPath) : privateDirOf(documentPath), VIEW_ICONS_DIR);
 }
 
 export function viewIconFileOf(variant: ViewImageVariant): string {
@@ -211,7 +214,7 @@ export async function writeViewIcon(documentPath: string, side: ViewIconSide, de
         return false;
     }
     const dir = await writableDir(documentPath, side, fs);
-    await writeWhole(fs, join(dir, viewIconFileOf(decoded.variant)), decoded.bytes, 0o644, true);
+    await writeWhole(fs, fs.path.join(dir, viewIconFileOf(decoded.variant)), decoded.bytes, 0o644, true);
     return true;
 }
 
@@ -219,7 +222,7 @@ export async function writeViewIcon(documentPath: string, side: ViewIconSide, de
 export async function removeViewIcon(documentPath: string, side: ViewIconSide, variant: ViewImageVariant, fs: ProjectFs = hostFs): Promise<void> {
     const dir = await managedDir(documentPath, side, false, fs);
     if (dir !== null && knownFile(viewIconFileOf(variant)) !== null) {
-        await removeFile(fs, join(dir, viewIconFileOf(variant)));
+        await removeFile(fs, fs.path.join(dir, viewIconFileOf(variant)));
     }
 }
 
@@ -228,7 +231,7 @@ async function stampNow(documentPath: string, side: ViewIconSide, variant: ViewI
         // A file guest stamps no file, so the same bytes written again give it a fresh time.
         const kept = await readViewIcon(documentPath, side, variant, fs);
         if (kept !== null) {
-            await writeWhole(fs, join(await writableDir(documentPath, side, fs), viewIconFileOf(variant)), kept.bytes, 0o644);
+            await writeWhole(fs, fs.path.join(await writableDir(documentPath, side, fs), viewIconFileOf(variant)), kept.bytes, 0o644);
         }
         return;
     }
@@ -238,7 +241,7 @@ async function stampNow(documentPath: string, side: ViewIconSide, variant: ViewI
     }
     try {
         // `lutimes`, so a symlink put there stamps itself and never the file it points at.
-        await lutimes(join(dir, viewIconFileOf(variant)), new Date(now), new Date(now));
+        await lutimes(fs.path.join(dir, viewIconFileOf(variant)), new Date(now), new Date(now));
     } catch (e) {
         if (!isNotFound(e)) {
             throw e;
@@ -387,9 +390,9 @@ export async function sweepViewIcons(
             if (knownFile(name) === null || keys.has(`${side}:${name}`)) {
                 continue;
             }
-            const info = await fs.lstat(join(dir, name)).catch(() => null);
+            const info = await fs.lstat(fs.path.join(dir, name)).catch(() => null);
             if (info !== null && info.kind !== 'directory' && info.mtimeMs <= now - VIEW_ICON_RETENTION_MS) {
-                await removeFile(fs, join(dir, name));
+                await removeFile(fs, fs.path.join(dir, name));
             }
         }
     }

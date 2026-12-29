@@ -1,7 +1,8 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect } from 'bun:test';
 import { join } from 'node:path';
 import { isWithin } from '@adecore/utils/path';
 import type { GitRepo, WorktreeSet } from '@ruimte/contracts';
+import { test } from '../testing/machine-test.ts';
 import { counterpartOf, worktreePlaceOf, type PlaceCheckouts } from './worktree-place.ts';
 
 const MAINS: Record<string, string> = { '/wt/fix': '/repo', '/repo': '/repo', '/work/api': '/work/api', '/other': '/other', '/wt/other': '/other' };

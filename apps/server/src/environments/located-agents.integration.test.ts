@@ -18,8 +18,10 @@ import { projectLinks } from '../projects/project-file-test-helpers.ts';
 import { ProjectStore } from '../projects/project-store.ts';
 import { approvalPlace, CommandApprovals } from '../sessions/command-approvals.ts';
 import { agentBounds } from '../wiring/agent-bounds.ts';
-import { Environments, type EnvironmentProvider } from './environments.ts';
-import { insideWorktreeRoot, type InsideLocation } from './location.ts';
+import { Environments } from './environments.ts';
+import { insideWorktreeRoot, locationKey, type InsideLocation } from './location.ts';
+import type { EnvironmentProvider } from './provider.ts';
+import { CHAT_ID_VARIABLE } from './start-owner.ts';
 
 /*
  * A project that lives inside an environment, end to end: a provider whose exec prefix only names the instance
@@ -32,9 +34,10 @@ const insideHome = join(base, 'inside-home');
 const ONE: InsideLocation = { environment: 'test/box', instance: 'one' };
 const TWO: InsideLocation = { environment: 'test/box', instance: 'two' };
 const THREE: InsideLocation = { environment: 'test/box', instance: 'three' };
+const CHAT = 'chat-app';
 const appPath = join(base, 'one', 'app');
 const webPath = join(base, 'two', 'web');
-const canvasFolder = join(base, 'canvas');
+const otherFolder = join(base, 'canvas');
 // A folder the user inside may not write in, as `/workspaces` often is the system's, holding a project of its own.
 const locked = join(base, 'locked');
 const lockedPath = join(locked, 'app');
@@ -60,7 +63,7 @@ function provider(): EnvironmentProvider {
 
 let store: ProjectStore;
 let environments: Environments;
-const projectIds: Record<'app' | 'web' | 'canvas', string> = { app: '', web: '', canvas: '' };
+const projectIds: Record<'app' | 'web', string> = { app: '', web: '' };
 
 afterAll(async () => {
     await chmod(locked, 0o755).catch(() => undefined);
@@ -75,7 +78,13 @@ async function output(stream: ReadableStream<Uint8Array>): Promise<string> {
 
 /* A terminal of a node, placed where its project lives and run as its exec client would be, without a tty. */
 async function runTerminal(nodeId: string, cwd: string, env: Record<string, string>, script: string): Promise<string> {
-    const placed = await environments.placeTerminal(cwd, nodeId, env, { kind: 'argv', argv: ['sh', '-c', script] });
+    const placed = await environments.placeTerminal({
+        owner: environments.ownerOf(nodeId),
+        cwd,
+        sessionId: nodeId,
+        run: { kind: 'argv', argv: ['sh', '-c', script] },
+        variables: { base: env }
+    });
 
     if (placed.kind !== 'inside') {
         throw new Error(`${nodeId} was placed ${placed.kind === 'blocked' ? `nowhere: ${placed.reason}` : 'on the machine'}`);
@@ -108,7 +117,7 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('age
         await initRepo(appPath, { 'README.md': 'app\n' });
         await mkdir(join(appPath, 'src'));
         await mkdir(webPath, { recursive: true });
-        await mkdir(canvasFolder, { recursive: true });
+        await mkdir(otherFolder, { recursive: true });
         await mkdir(insideHome, { recursive: true });
         store = new ProjectStore(home, projectLinks(), projectOverlays(home), new FakeWatch());
         environments = new Environments({
@@ -120,31 +129,33 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('age
                     location: { environment: location.environment, instance: location.instance },
                     folder
                 })),
-            projectOfNode: (nodeId) => store.placementOf(nodeId)?.projectId ?? store.index.locate(nodeId)?.projectId ?? null,
-            hostCwd: base,
+            projectsHolding: (nodeId) => {
+                const projectId = nodeId === CHAT ? projectIds.app : store.index.locate(nodeId)?.projectId;
+
+                return projectId === undefined ? [] : [projectId];
+            },
             machineEnv: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: insideHome, SHELL: '/bin/sh' },
             log: () => undefined
         });
         environments.attach({ environments: () => [provider()], onEnvironmentsChanged: () => () => undefined });
-        store.useFiles(environments);
+        store.useFiles(environments.files);
 
         projectIds.app = (await store.openProject({ folder: appPath, location: { ...ONE, title: 'one' } })).summary.projectId;
         projectIds.web = (await store.openProject({ folder: webPath, location: { ...TWO, title: 'two' } })).summary.projectId;
-        projectIds.canvas = (await store.openProject({ folder: canvasFolder })).summary.projectId;
         // Ruimte never starts an instance itself: these run, and opening a project there made them ready.
         expect(await environments.status(projectIds.app)).toMatchObject({ ready: true });
         expect(await environments.status(projectIds.web)).toMatchObject({ ready: true });
 
         expect(store.locationOf(projectIds.app)).toMatchObject(ONE);
-        expect(environments.fsFor(projectIds.app).key).toBe('test/box/one');
-        expect(environments.fsFor(projectIds.web).key).toBe('test/box/two');
+        expect(environments.files.fsFor(projectIds.app).place).toMatchObject({ id: locationKey(ONE) });
+        expect(environments.files.fsFor(projectIds.web).place).toMatchObject({ id: locationKey(TWO) });
     });
 
     test('start a chat in its project inside, with its paths there passed as they are', async () => {
-        await environments.place({ projectId: projectIds.app, cwd: join(appPath, 'src') });
-        const launch = { cwd: join(appPath, 'src'), command: ['sh'], env: {} } as unknown as BackendLaunch;
+        await environments.place({ owner: { kind: 'project', projectId: projectIds.app }, cwd: join(appPath, 'src') });
+        const launch = { cwd: join(appPath, 'src'), command: ['sh'], env: { [CHAT_ID_VARIABLE]: CHAT } } as unknown as BackendLaunch;
         const exited = Promise.withResolvers<number | null>();
-        const chat = environments.decorate(launch).spawn!({
+        const chat = environments.ofProcess(launch).spawn!({
             command: ['sh', '-c', 'printf "%s|%s|%s|%s" "$RUIMTE_TEST_INSTANCE" "$(pwd)" "$PROJECT_SRC" "$1"', 'sh', join(appPath, 'README.md')],
             cwd: join(appPath, 'src'),
             env: { PROJECT_SRC: join(appPath, 'src'), ELSEWHERE: '/no/mount/shows/this' },
@@ -161,16 +172,16 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('age
         await initRepo(lockedPath, { 'README.md': 'locked\n' });
         await chmod(locked, 0o555);
         const projectId = (await store.openProject({ folder: lockedPath, location: { ...THREE, title: 'three' } })).summary.projectId;
-        const fs = environments.fsFor(projectId);
+        const fs = environments.files.fsFor(projectId);
         const worktrees = new Worktrees(home, NO_WORKTREE_AGENTS);
-        worktrees.rootsBeside(environments.worktreeRootOf);
+        worktrees.rootsBeside(environments.files.worktreeRootOf);
         const call = agentCall(worktrees);
         const made = await makeWorktrees(call, await worktreeSource(call, lockedPath, undefined, fs), { folder: lockedPath, projectId, fs }, [
             { fresh: 'agent' }
         ]);
         const root = join(insideHome, 'worktree', 'app');
 
-        expect(environments.worktreeRootOf('test/box/three', lockedPath)).toBe(root);
+        expect(environments.files.worktreeRootOf(locationKey(THREE), lockedPath)).toBe(root);
         expect(made.worktrees.map((worktree) => worktree.path)).toEqual([join(root, 'agent')]);
         // The guest's jail reaches it, as the file requests and an agent's cwd do.
         expect((await fs.stat(join(root, 'agent', 'README.md'))).kind).toBe('file');
@@ -182,7 +193,7 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('age
             folderOf: () => lockedPath,
             approvalPlaceOf: () => null,
             worktreePaths: async () => [],
-            insideOf: () => ({ folder: lockedPath, fs: () => environments.fsFor(projectId), worktreeRootOf: environments.worktreeRootOf })
+            insideOf: () => ({ folder: lockedPath, fs: () => environments.files.fsFor(projectId), worktreeRootOf: environments.files.worktreeRootOf })
         });
         await expect(bounds.checkCwd('agent', join(root, 'agent'))).resolves.toBeUndefined();
         await expect(bounds.checkCwd('agent', join(insideWorktreeRoot(lockedPath), 'agent'))).rejects.toMatchObject({ code: 'cwd-outside-project' });
@@ -192,7 +203,7 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('age
     });
 
     test('make an agent worktree inside, under the worktree root of its project there', async () => {
-        const fs = environments.fsFor(projectIds.app);
+        const fs = environments.files.fsFor(projectIds.app);
         const call = agentCall(new Worktrees(home, NO_WORKTREE_AGENTS));
         const made = await makeWorktrees(call, await worktreeSource(call, appPath, undefined, fs), { folder: appPath, projectId: projectIds.app, fs }, [
             { fresh: 'agent' }
@@ -215,13 +226,13 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('age
             folderOf: () => appPath,
             approvalPlaceOf: (nodeId) => approvalPlace(appPath, nodeId === 'agent' ? ONE : null),
             worktreePaths: async () => [],
-            insideOf: () => ({ folder: appPath, fs: () => environments.fsFor(projectIds.app), worktreeRootOf: environments.worktreeRootOf })
+            insideOf: () => ({ folder: appPath, fs: () => environments.files.fsFor(projectIds.app), worktreeRootOf: environments.files.worktreeRootOf })
         });
 
         await expect(bounds.checkCwd('agent', join(appPath, 'src'))).resolves.toBeUndefined();
         await expect(bounds.checkCwd('agent', join(insideWorktreeRoot(appPath), 'agent'))).resolves.toBeUndefined();
         // A folder that is there, but outside the project's own folders inside: the guest's jail does not reach it either.
-        await expect(bounds.checkCwd('agent', canvasFolder)).rejects.toMatchObject({ code: 'cwd-outside-project' });
+        await expect(bounds.checkCwd('agent', otherFolder)).rejects.toMatchObject({ code: 'cwd-outside-project' });
         await expect(bounds.checkCwd('agent', join(appPath, '..', '..'))).rejects.toMatchObject({ code: 'cwd-outside-project' });
 
         await bounds.commands.approve('agent', 'bun dev', appPath);
@@ -229,28 +240,23 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('age
         expect(approvals.has(appPath, 'agent', 'bun dev', appPath)).toBe(false);
     });
 
-    test('run two nodes of one canvas each in the instance of the project it was placed in', async () => {
-        const canvas = emptyCanvasView('main', 'Canvas');
-        const content: ProjectContent = {
-            name: 'canvas',
-            color: '#123456',
-            views: [
-                {
-                    ...canvas,
-                    nodes: [
-                        { id: 'n-app', kind: 'terminal', title: 'app', x: 0, y: 0, w: 560, h: 360, runsIn: { projectId: projectIds.app } },
-                        { id: 'n-web', kind: 'terminal', title: 'web', x: 600, y: 0, w: 560, h: 360, runsIn: { projectId: projectIds.web } }
-                    ]
-                }
-            ]
-        };
-        await store.save(projectIds.canvas, 0, content);
-
-        expect(store.placementOf('n-app')).toEqual({ projectId: projectIds.app, folder: appPath });
-        expect(store.placementOf('n-web')).toEqual({ projectId: projectIds.web, folder: webPath });
-
+    test('run a node of each project in the instance that project lives in', async () => {
         const script = 'printf "%s|%s|%s" "$RUIMTE_TEST_INSTANCE" "$(pwd)" "$PROJECT_DIR"';
-        expect(await runTerminal('n-app', appPath, { PROJECT_DIR: appPath }, script)).toBe(`one|${appPath}|${appPath}`);
-        expect(await runTerminal('n-web', webPath, { PROJECT_DIR: webPath }, script)).toBe(`two|${webPath}|${webPath}`);
+
+        for (const [nodeId, projectId, folder, instance] of [
+            ['n-app', projectIds.app, appPath, 'one'],
+            ['n-web', projectIds.web, webPath, 'two']
+        ] as const) {
+            const content: ProjectContent = {
+                name: nodeId,
+                color: '#123456',
+                views: [
+                    { ...emptyCanvasView(`main-${nodeId}`, 'Canvas'), nodes: [{ id: nodeId, kind: 'terminal', title: nodeId, x: 0, y: 0, w: 560, h: 360 }] }
+                ]
+            };
+            await store.save(projectId, await store.revision(projectId), content);
+
+            expect(await runTerminal(nodeId, folder, { PROJECT_DIR: folder }, script)).toBe(`${instance}|${folder}|${folder}`);
+        }
     });
 });

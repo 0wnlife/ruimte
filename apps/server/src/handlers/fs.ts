@@ -14,14 +14,14 @@ import { findInFile } from '../fs/find-in-file.ts';
 import { grepFiles } from '../fs/grep.ts';
 import type { InsideCopies } from '../fs/inside-copies.ts';
 import {
-    createInside,
-    deleteInside,
     indexLinesInside,
     listInside,
     locateInside,
+    planCreateInside,
+    planDeleteInside,
+    planRenameInside,
     readBytesInside,
     readInside,
-    renameInside,
     writeInside
 } from '../fs/inside-files.ts';
 import { judgeRead, type InsidePlace, type InsidePlaces } from '../fs/inside-place.ts';
@@ -39,7 +39,7 @@ import { Uploads, uploadedText } from '../fs/uploads.ts';
 import type { FolderWatcher } from '../fs/watch.ts';
 import { refuseOutside } from '../fs/within.ts';
 import { narrowTo, writeTextFile, type WriteBoundary } from '../fs/write.ts';
-import { cachedRepos } from '../git/repo-cache.ts';
+import { cachedRepos } from '../git/machine.ts';
 import type { FileMove, LanguageHost } from '../language/host.ts';
 import type { Timers } from '../timers.ts';
 import type { ClientConnection } from '../wire.ts';
@@ -80,10 +80,14 @@ function insideEditsOf(place: InsidePlace): Omit<FileMove, 'move'> {
             }
         },
         create: async (path, text) => {
-            await createInside(place, { path, kind: 'file', text });
+            await (await planCreateInside(place, { path, kind: 'file', text })).run();
         },
-        rename: (from, to, overwrite) => renameInside(place, from, to, { overwrite }),
-        delete: (path) => deleteInside(place, path)
+        rename: async (from, to, overwrite) => {
+            await (await planRenameInside(place, from, to, { overwrite })).run();
+        },
+        delete: async (path) => {
+            await (await planDeleteInside(place, path)).run();
+        }
     };
 }
 
@@ -216,7 +220,7 @@ function registerRequests(
     });
 
     dispatcher.register('fs.list', async (payload, client) => {
-        const place = await inside.heldPlaceOf(client.id, payload.projectId);
+        const place = await inside.heldPlaceOf(client.id, payload.projectId, payload.within);
         if (place !== null) {
             return listInside(place, payload.path, { depth: payload.depth, hidden: payload.hidden });
         }
@@ -229,7 +233,7 @@ function registerRequests(
     dispatcher.register(
         'fs.read',
         async (payload, client) => {
-            const place = await inside.heldPlaceOf(client.id, payload.projectId);
+            const place = await inside.heldPlaceOf(client.id, payload.projectId, payload.within);
             if (place !== null) {
                 await reads.take(client);
 
@@ -258,7 +262,7 @@ function registerRequests(
     dispatcher.register(
         'fs.write',
         async (payload, client) => {
-            const place = await inside.heldPlaceOf(client.id, payload.projectId);
+            const place = await inside.heldPlaceOf(client.id, payload.projectId, payload.within);
             if (place !== null) {
                 const written = await writeInside(place, payload.path, payload.text, payload.expectedMtime);
                 // Its servers run inside, and hear of the save by the project, since the same path here is another file.
@@ -277,7 +281,7 @@ function registerRequests(
     );
 
     dispatcher.register('fs.readBytes', async (payload, client) => {
-        const place = await inside.heldPlaceOf(client.id, payload.projectId);
+        const place = await inside.heldPlaceOf(client.id, payload.projectId, payload.within);
 
         if (place !== null) {
             const { bytes, ...header } = await readBytesInside(place, payload);
@@ -375,13 +379,15 @@ function registerRequests(
     });
 
     dispatcher.register('fs.create', async (payload, client) => {
-        const place = await inside.heldPlaceOf(client.id, payload.projectId);
+        const place = await inside.heldPlaceOf(client.id, payload.projectId, payload.within);
         if (place !== null) {
+            // Checked before a server hears of it, since what a server answers may change files.
+            const plan = await planCreateInside(place, payload);
             let made: FsCreateResult | undefined;
             const edited = await language.createFiles(client.id, place.projectId, payload.path, payload.kind === 'directory', payload.edits !== false, {
                 ...insideEditsOf(place),
                 move: async () => {
-                    made = await createInside(place, payload);
+                    made = await plan.run();
                 }
             });
             return edited.length > 0 ? { ...made!, edited } : made!;
@@ -405,9 +411,10 @@ function registerRequests(
     dispatcher.register('fs.delete', async (payload, client) => {
         const place = await inside.heldPlaceOf(client.id, payload.projectId);
         if (place !== null) {
+            const plan = await planDeleteInside(place, payload.path);
             const edited = await language.deleteFiles(client.id, place.projectId, payload.path, payload.edits !== false, {
                 ...insideEditsOf(place),
-                move: () => deleteInside(place, payload.path)
+                move: plan.run
             });
             return edited.length > 0 ? { edited } : {};
         }
@@ -428,9 +435,10 @@ function registerRequests(
     dispatcher.register('fs.rename', async (payload, client) => {
         const place = await inside.heldPlaceOf(client.id, payload.projectId);
         if (place !== null) {
+            const plan = await planRenameInside(place, payload.path, payload.to, { overwrite: payload.overwrite });
             const edited = await language.renameFiles(client.id, place.projectId, payload.path, payload.to, payload.edits !== false, {
                 ...insideEditsOf(place),
-                move: () => renameInside(place, payload.path, payload.to, { overwrite: payload.overwrite })
+                move: plan.run
             });
             return edited.length > 0 ? { edited } : {};
         }
@@ -469,10 +477,13 @@ function registerRequests(
         return {};
     });
 
-    dispatcher.register('fs.unwatch', (payload, client) => {
+    dispatcher.register('fs.unwatch', async ({ projectId, path }, client) => {
         // A watch inside is the project's; the same path on the machine is another folder and keeps its watch.
-        if (payload.projectId === undefined || !insideWatcher.unwatch(client.id, payload.projectId, payload.path)) {
-            watcher.unwatch(client.id, payload.path);
+        if (projectId !== undefined && insideWatcher.unwatch(client.id, projectId, path)) {
+            return {};
+        }
+        if (projectId === undefined || (await inside.onMachine(projectId))) {
+            watcher.unwatch(client.id, path);
         }
         return {};
     });

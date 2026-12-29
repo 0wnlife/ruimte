@@ -4,7 +4,7 @@ import { ProviderAccountsService } from '@adecore/agents/providers';
 import { errorText } from '../error-text.ts';
 import { Checkpoints } from '../git/checkpoints.ts';
 import { runGh } from '../git/github.ts';
-import { repositoryRoot } from '../git/run.ts';
+import { repositoryRoot } from '../git/machine.ts';
 import { Worktrees } from '../git/worktrees.ts';
 import { runCommand } from '../language/runtime.ts';
 import { toolchainCandidates } from '../language/toolchain.ts';

@@ -1,8 +1,7 @@
 import { toolFileEdit, type ToolFileEditPiece } from '@adecore/agents/chat';
 import { splitLines } from '@adecore/merge';
 import type { ChatToolItem } from '@ruimte/contracts';
-import type { ProjectFs } from '../disk/project-fs.ts';
-import { gitPaths } from '../git/run.ts';
+import type { PathFlavor } from '../disk/paths.ts';
 import type { WriteSignature } from './runs.ts';
 
 export interface ToolWrite {
@@ -34,10 +33,10 @@ function editBlock(piece: ToolFileEditPiece): WriteSignature['blocks'][number] {
 /*
  * The files a tool call wrote, from what the CLI reported: the input of Claude's Edit, Write and
  * MultiEdit (the Apple backend uses the same names), or the changes Codex lists with a unified diff each.
- * Any other tool writes nothing as far as this goes; a shell command is found by the checkpoint.
+ * Any other tool writes nothing as far as this goes; a shell command is found by the checkpoint. `paths` is the flavor
+ * of the chat's cwd: POSIX for a chat inside an environment, whatever the machine runs.
  */
-/* `paths` is the flavor of the chat's cwd: POSIX for a chat inside an environment, whatever the machine runs. */
-export function toolWrites(item: Pick<ChatToolItem, 'name' | 'input' | 'changes'>, cwd: string, paths: ProjectFs['path'] = gitPaths()): ToolWrite[] {
+export function toolWrites(item: Pick<ChatToolItem, 'name' | 'input' | 'changes'>, cwd: string, paths: PathFlavor): ToolWrite[] {
     if (item.changes !== undefined && item.changes.length > 0) {
         return item.changes.map((change) => ({
             path: paths.resolve(cwd, change.path),

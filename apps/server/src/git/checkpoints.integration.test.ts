@@ -1,8 +1,9 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { describe, expect } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MachineHome } from '../disk/machine-home.ts';
+import { afterAll, beforeAll, test } from '../testing/machine-test.ts';
 import { Checkpoints } from './checkpoints.ts';
 import { gitIn, initRepo } from './test-repo.ts';
 

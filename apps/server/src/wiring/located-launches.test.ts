@@ -1,16 +1,20 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { ManualClock } from '@adecore/agents/testing';
 import { emptyCanvasView } from '@ruimte/contracts';
-import { Environments } from '../environments/environments.ts';
-import { currentGit } from '../git/run.ts';
+import { storedPlace } from '../disk/fs-place.ts';
+import { instanceKey, type PlaceKey } from '../disk/place-key.ts';
+import { LocatedFiles } from '../environments/located-files.ts';
+import { ReadySignal } from '../environments/ready-signal.ts';
+import { currentGit } from '../git/executor.ts';
 import { ProjectError } from '../projects/project-error.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { settle } from '../testing/settle.ts';
 import { bootTestDaemon, releasedProject, stopAll, type TestDaemon } from '../testing/test-daemon.ts';
 
 const LOCATION = { environment: 'dev/box', instance: 'one', title: 'Dev box' };
-const KEY = 'dev/box/one';
+const KEY = instanceKey(LOCATION.environment, LOCATION.instance);
 
 let daemon: TestDaemon;
 let store: ProjectStore;
@@ -19,7 +23,7 @@ let folder: string;
 let projectId: string;
 let inside: FakeProjectFs;
 let ready: boolean;
-let tellReady: Array<(key: string) => void>;
+let tellReady: Array<(key: PlaceKey, ready: boolean) => void>;
 let spies: Array<{ mockRestore(): void }>;
 
 beforeEach(async () => {
@@ -27,7 +31,7 @@ beforeEach(async () => {
     ({ root, folder, store, projectId } = released);
     ready = false;
     tellReady = [];
-    inside = new FakeProjectFs({ key: KEY }).seed({ [`${folder}/README.md`]: '' });
+    inside = new FakeProjectFs({ place: placeInside(LOCATION) }).seed({ [`${folder}/README.md`]: '' });
     spies = [
         // As the registry says of a project inside; a folder of the same path stands on the machine.
         spyOn(store, 'locationOf').mockImplementation(() => LOCATION),
@@ -40,8 +44,8 @@ beforeEach(async () => {
 
             return inside;
         }),
-        spyOn(Environments.prototype, 'readyAt').mockImplementation(() => ready),
-        spyOn(Environments.prototype, 'onReadyChange').mockImplementation((listener) => {
+        spyOn(LocatedFiles.prototype, 'readyAt').mockImplementation(() => ready),
+        spyOn(ReadySignal.prototype, 'onReadyChange').mockImplementation((listener) => {
             tellReady.push(listener);
 
             return () => undefined;
@@ -57,7 +61,7 @@ afterEach(async () => {
 
 function turnReady(): void {
     ready = true;
-    tellReady.forEach((tell) => tell(KEY));
+    tellReady.forEach((tell) => tell(KEY, true));
 }
 
 test('the launches of an open project are told to its clients once its environment is ready', async () => {
@@ -78,8 +82,18 @@ test('the launches of an open project are told to its clients once its environme
 test('the result of a run inside is told with git there, and to nobody while the environment is not ready', async () => {
     const { worktreeTests } = daemon.bundles.launches;
     const heard: string[] = [];
-    worktreeTests.onChange((path) => heard.push(`${currentGit().fs.key} ${path}`));
+    worktreeTests.onChange((path) => heard.push(`${storedPlace(currentGit().fs.place)} ${path}`));
     const worktree = { place: KEY, path: `${folder}/../worktree/repo/fix` };
+    const asked: string[] = [];
+    const { worktrees } = daemon.bundles.git.placed;
+    spies.push(
+        spyOn(worktrees, 'checkoutOf').mockImplementation(async (path) => {
+            asked.push(`checkout ${storedPlace(currentGit().fs.place)} ${path}`);
+
+            return { root: path, main: folder };
+        }),
+        spyOn(worktrees, 'announce').mockImplementation((main) => void asked.push(`announce ${storedPlace(currentGit().fs.place)} ${main}`))
+    );
 
     worktreeTests.running(worktree, { projectId, launchId: 'run-tests', name: 'Run tests' });
     expect(heard).toEqual([]);
@@ -87,6 +101,7 @@ test('the result of a run inside is told with git there, and to nobody while the
     turnReady();
     await settle();
     expect(heard).toEqual([`${KEY} ${worktree.path}`]);
+    expect(asked).toEqual([`checkout ${KEY} ${worktree.path}`, `announce ${KEY} ${folder}`]);
 });
 
 test('a run owed to a worktree inside waits for the environment, for that worktree alone', async () => {
@@ -101,7 +116,7 @@ test('a run owed to a worktree inside waits for the environment, for that worktr
     expect(daemon.adapter.spawned).toEqual([]);
 
     worktreeTests.waiting({ place: KEY, path }, launch);
-    worktreeTests.waiting({ place: 'machine', path }, launch);
+    worktreeTests.waiting({ place: null, path }, launch);
     expect((await worktreeTests.describe({ path }, KEY)).tests.pending).toMatchObject({ state: 'waiting' });
-    expect((await worktreeTests.describe({ path }, 'machine')).tests.pending).toBeUndefined();
+    expect((await worktreeTests.describe({ path }, null)).tests.pending).toBeUndefined();
 });

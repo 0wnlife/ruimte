@@ -5,12 +5,14 @@ import { KeyedSerializer } from '@adecore/utils/async';
 import type { LaunchStatus, Worktree } from '@ruimte/contracts';
 import { z } from 'zod';
 import { bestEffort } from '../best-effort.ts';
+import { isInside, pathsOf } from '../disk/paths.ts';
+import type { PlaceKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
 import { worktreeKey } from '../git/placed-worktree.ts';
 import type { OutboxWork, RunBeforeStartEntry } from '../outbox/outbox.ts';
 import { endedText } from './after-settle.ts';
 import type { LaunchClock, LaunchRunner } from './runner.ts';
-import { LaunchError, pathsOf, waitsForEnvironment, within, type LaunchStore, type ResolvedLaunch } from './store.ts';
+import { LaunchError, waitsForEnvironment, type LaunchStore, type ResolvedLaunch } from './store.ts';
 import { loadStoredChat } from './stored-chat.ts';
 import { WorktreeChoicesSchema, WorktreeChoiceStore } from './worktree-choices.ts';
 
@@ -83,7 +85,7 @@ export interface BeforeStartDeps {
     isPeerChat(chatId: string): boolean;
     folderOf(projectId: string): string | null;
     /* The `key` of the file system the project lives on, since the same path can be another worktree inside an environment. */
-    placeOf(projectId: string): string;
+    placeOf(projectId: string): PlaceKey | null;
     /*
      * The worktrees of the repository the folder is in, without the main checkout and without one that is gone, asked with git
      * where the project lives. Refused with `environment-not-ready` while its environment is not ready, which says nothing
@@ -306,7 +308,7 @@ export class BeforeStartLaunches {
                     throw e;
                 }
 
-                if (placedIn !== null && !within(folder, chat.info.cwd)) {
+                if (placedIn !== null && !isInside(pathsOf(folder), folder, chat.info.cwd)) {
                     // On the chat itself: `chats.addNote` waits until the chat is open, which waits for this.
                     chat.addNote('info', `If this worktree is new, nothing prepared it before this chat: ${errorText(e)}`);
                 }
@@ -314,7 +316,7 @@ export class BeforeStartLaunches {
                 continue;
             }
 
-            const worktree = worktrees.find(({ path }) => within(path, chat.info.cwd));
+            const worktree = worktrees.find(({ path }) => isInside(pathsOf(path), path, chat.info.cwd));
 
             // Only the register says when a worktree was made, so one made outside Ruimte is not known to be new.
             if (

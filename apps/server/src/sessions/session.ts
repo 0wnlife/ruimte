@@ -9,6 +9,7 @@ import {
 } from '@ruimte/contracts';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { Terminal } from '@xterm/headless';
+import type { InsideTerminal } from '../environments/inside-starts.ts';
 import { shellName, type PtyAdapter, type PtyProcess } from '../pty/pty.ts';
 import { fitScreen } from './fit-screen.ts';
 import { cwdRewriter, type CwdRewriter } from './inside-cwd.ts';
@@ -47,20 +48,8 @@ function dimmed(text: string): string {
         .join('');
 }
 
-export type InsideSignal = 'INT' | 'HUP' | 'TERM' | 'KILL';
-
-export interface InsideProcess {
-    // Where its exec client runs on the machine, for a session whose cwd is a path only inside has.
-    hostCwd?: string;
-    /*
-     * For a folder of the machine bound to an environment: the folder here a path inside stands for, through its mounts,
-     * null when none shows it. Absent for a project that lives inside, whose paths there are its own.
-     */
-    hostPath?(path: string): string | null;
-    stop(signal: InsideSignal): void;
-    // The process inside ended, so nothing can signal another process that takes its pid.
-    ended(): void;
-}
+/* What a session needs of a terminal inside an environment. */
+export type SessionInside = Pick<InsideTerminal, 'signal' | 'stop' | 'ended' | 'hostCwd' | 'hostPath' | 'hostFile'>;
 
 interface SessionOptions {
     id: string;
@@ -83,7 +72,7 @@ interface SessionOptions {
     motd?: string;
     hookToken: string;
     // Set for a session inside an environment, whose exec client passes no signal on: what reaches the process there.
-    inside?: InsideProcess;
+    inside?: SessionInside;
     deliver(clientId: string, data: string): void;
     /* A screen was taken for this client, so whatever it still holds back of this session's output is in it. */
     screenTaken(clientId: string): void;
@@ -155,7 +144,8 @@ export class Session {
     private flushTimer: ReturnType<typeof setTimeout> | null = null;
     private lastOutputAt: number | null = null;
     private killTimer: ReturnType<typeof setTimeout> | null = null;
-    private readonly inside: InsideProcess | null;
+    private readonly inside: SessionInside | null;
+    private insideStop: Promise<unknown> = Promise.resolve();
     // Bytes of one UTF-8 character can straddle two PTY reads; the streaming decoder keeps the tail.
     private readonly decoder = new TextDecoder('utf-8', { fatal: false });
     // The cwd a shell inside reports, rewritten to the folder here before the screen or a client reads it.
@@ -190,8 +180,8 @@ export class Session {
         this.terminal.unicode.activeVersion = '11';
         keepTerminalRows(this.terminal);
         this.serializer = new ScreenSerializer(this.terminal);
-        const hostPathOf = options.inside?.hostPath;
-        this.cwdRewriter = hostPathOf === undefined ? null : cwdRewriter((path) => hostPathOf(path));
+        const hostPathOf = options.inside?.hostPath ?? null;
+        this.cwdRewriter = hostPathOf === null ? null : cwdRewriter(hostPathOf);
         // A cwd reported from inside an environment is a POSIX path there, whatever the machine is, unless it is mapped back here.
         this.outputCwd = trackTerminalCwd(this.terminal, options.inside && this.cwdRewriter === null ? null : process.platform);
         if (options.restoredScreen !== undefined) {
@@ -235,6 +225,14 @@ export class Session {
     /* Whether this session runs inside an environment, where a transcript the host cannot see may still exist. */
     get runsInside(): boolean {
         return this.inside !== null;
+    }
+
+    /*
+     * The file here a transcript path from a hook names. A process inside holds the hook token and could name any file, so
+     * only one a mount shows counts.
+     */
+    transcriptFile(path: string): string | null {
+        return this.inside === null ? path : this.inside.hostFile(path);
     }
 
     get exited(): boolean {
@@ -456,10 +454,30 @@ export class Session {
     }
 
     signal(signal: 'SIGINT' | 'SIGTERM' | 'SIGKILL'): void {
-        if (!this.exited) {
-            this.inside?.stop(signal === 'SIGINT' ? 'INT' : signal === 'SIGTERM' ? 'TERM' : 'KILL');
-            this.pty.kill(signal);
+        if (this.exited) {
+            return;
         }
+        if (this.inside === null) {
+            this.pty.kill(signal);
+        } else if (signal === 'SIGKILL') {
+            this.stopInside('SIGKILL', { graceMs: 0 });
+        } else {
+            this.inside.signal(signal === 'SIGINT' ? 'INT' : 'TERM');
+        }
+    }
+
+    /* The program here is the only way in, so it goes last: once the process inside is gone, or could not be reached. */
+    private stopInside(then: 'SIGHUP' | 'SIGKILL', options?: { graceMs: number }): void {
+        const inside = this.inside;
+
+        if (inside === null) {
+            return;
+        }
+        this.insideStop = inside.stop(options).then(() => {
+            if (!this.exited) {
+                this.endPty(then);
+            }
+        });
     }
 
     kill(): void {
@@ -467,21 +485,29 @@ export class Session {
         if (this.exited) {
             return;
         }
-        this.inside?.stop('HUP');
-        this.pty.kill('SIGHUP');
-        if (this.killTimer === null) {
+        if (this.inside === null) {
+            this.endPty('SIGHUP');
+        } else {
+            this.inside.signal('HUP');
+            this.stopInside('SIGHUP');
+        }
+    }
+
+    async killSettled(): Promise<void> {
+        await this.insideStop;
+        await this.pty.killSettled();
+    }
+
+    private endPty(signal: 'SIGHUP' | 'SIGKILL'): void {
+        this.pty.kill(signal);
+        if (signal === 'SIGHUP' && this.killTimer === null) {
             this.killTimer = setTimeout(() => {
                 this.killTimer = null;
                 if (!this.exited) {
-                    this.inside?.stop('KILL');
                     this.pty.kill('SIGKILL');
                 }
             }, KILL_ESCALATION_MS);
         }
-    }
-
-    killSettled(): Promise<void> {
-        return this.pty.killSettled();
     }
 
     dispose(): void {
@@ -613,7 +639,9 @@ export class Session {
         if (held !== '') {
             this.append(held);
         }
-        this.inside?.ended();
+        if (this.inside !== null) {
+            this.insideStop = this.inside.ended();
+        }
         this.shellPrompt.dispose();
         this.changes += 1;
         this.clearTimers();

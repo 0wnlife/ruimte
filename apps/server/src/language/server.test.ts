@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { normalize } from 'node:path';
+import machinePaths, { normalize } from 'node:path';
 import {
     TextMirror,
     type Diagnostic,
@@ -27,6 +27,11 @@ function document(path: string, languageId: string, text: string): SharedDocumen
         clients: new Set(['client-1']),
         agents: new Set()
     };
+}
+
+/* A project folder with nothing in it but what a test says. */
+function filesOf(own: Partial<LanguageServerOptions['files']> = {}): LanguageServerOptions['files'] {
+    return { paths: machinePaths, list: async () => [], exists: async () => false, read: async () => null, ...own };
 }
 
 interface Rig {
@@ -82,8 +87,7 @@ function rig(kind: CatalogKind, spawner = fakeSpawner(), overrides: Partial<Lang
         spawn: spawner.spawn,
         clock,
         now: () => time.now,
-        exists: async () => false,
-        readText: async () => null,
+        files: filesOf(),
         realPath: async (path) => path,
         hooks,
         ...overrides
@@ -137,21 +141,54 @@ describe('a language server of one kind in one project', () => {
         expect(process.spec.env.BUN_BE_BUN).toBeUndefined();
     });
 
+    it('is down with the reason when what comes before its process fails, and starts on a restart', async () => {
+        let refuses = true;
+        const { server, spawner } = rig('css', fakeSpawner(), {
+            beforeSpawn: async () => {
+                if (refuses) {
+                    throw new Error('Box is stopped');
+                }
+            }
+        });
+        server.attach(document('/work/a.css', 'css', ''));
+        await settle();
+
+        expect(spawner.processes).toHaveLength(0);
+        expect(server.state).toBe('crashed');
+        expect(server.message).toContain('did not start: Box is stopped');
+
+        refuses = false;
+        await server.restart();
+        expect(server.state).toBe('ready');
+    });
+
+    it('says it is down when its process ended after a while and what it runs is gone', async () => {
+        const { server, spawner, states, install, time } = rig('css');
+        server.attach(document('/work/a.css', 'css', ''));
+        await settle();
+        time.now += STABLE_AFTER_MS;
+        install.installed = false;
+        await spawner.processes[0]!.crash();
+        await settle();
+
+        expect(states).toEqual(['starting', 'ready', 'stopped']);
+    });
+
     it("runs the project's own TypeScript, but never that of a folder another machine sent", async () => {
         const own = normalize(
             `/work/node_modules/@typescript/typescript-${globalThis.process.platform}-${globalThis.process.arch}/lib/${globalThis.process.platform === 'win32' ? 'tsc.exe' : 'tsc'}`
         );
-        const files: Partial<LanguageServerOptions> = {
+        const files = filesOf({
             exists: async (path) => path === own,
-            readText: async (path) => (path === normalize('/work/node_modules/typescript/package.json') ? JSON.stringify({ version: '7.0.2' }) : null)
-        };
-        const trusted = rig('typescript', fakeSpawner(), files);
+            read: async (path) => (path === normalize('/work/node_modules/typescript/package.json') ? JSON.stringify({ version: '7.0.2' }) : null)
+        });
+        const trusted = rig('typescript', fakeSpawner(), { files });
         trusted.server.attach(document('/work/src/a.ts', 'typescript', 'let a = 1;'));
         await settle();
         expect(trusted.spawner.processes[0]!.spec.command).toBe(own);
         await trusted.server.stop();
 
-        const sent = rig('typescript', fakeSpawner(), { ...files, ownTypescript: false });
+        const sent = rig('typescript', fakeSpawner(), { files, ownTypescript: false });
         sent.server.attach(document('/work/src/a.ts', 'typescript', 'let a = 1;'));
         await settle();
         expect(sent.spawner.processes[0]!.spec.command).toStartWith(normalize('/home/language-servers/typescript/node_modules/'));
@@ -164,7 +201,7 @@ describe('a language server of one kind in one project', () => {
             typescript: { textDocumentSync: 2, codeActionProvider: true },
             'typescript-actions': { textDocumentSync: 2, codeActionProvider: true }
         });
-        const { server } = rig('typescript', spawner, { exists: async (path) => path === own, ownTypescript: false });
+        const { server } = rig('typescript', spawner, { files: filesOf({ exists: async (path) => path === own }), ownTypescript: false });
         const main = document('/work/src/a.ts', 'typescript', 'let a = 1;');
         server.attach(main);
         await settle();

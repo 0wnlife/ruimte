@@ -63,6 +63,8 @@ function keptOutput(capBytes: number): { take(chunk: Uint8Array): void; output()
  */
 export async function runCommandInside(fs: ProjectFs, cwd: string, command: string, capBytes: number): Promise<CommandResult> {
     const kept = keptOutput(capBytes);
-    const exitCode = await fs.run(['sh', '-lc', command], { cwd, onOutput: kept.take });
-    return { exitCode, output: kept.output() };
+    // One byte past the cap, so the cut is told; the rest is dropped inside and never sent.
+    const limit = { maxBytes: capBytes + 1, past: 'discard' as const };
+    const { code } = await fs.run(['sh', '-lc', command], { cwd, timeoutMs: null, stdout: limit, stderr: limit, onOutput: kept.take });
+    return { exitCode: code, output: kept.output() };
 }

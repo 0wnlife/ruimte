@@ -6,7 +6,8 @@ import { spawnChatProcess } from '@adecore/agents/chat';
 import { startGuestFs, type GuestFs } from '../environments/guest-client.ts';
 import { insideWorktreeRoot } from '../environments/location.ts';
 import { cloneRepository } from '../git/clone.ts';
-import { gitExecutorOn, onGit } from '../git/run.ts';
+import { gitExecutorOn, onGit } from '../git/executor.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { InsideCopies } from './inside-copies.ts';
 import { insidePlaces, type InsidePlace } from './inside-place.ts';
 import { revealInside } from './reveal.ts';
@@ -38,7 +39,7 @@ beforeAll(async () => {
         }
     }
     guest = await startGuestFs({
-        key: 'test/inside',
+        place: placeInside({ environment: 'test', instance: 'inside' }),
         prefix: [],
         joinsArguments: false,
         roots: [folder, join(base, 'worktree', 'app')],

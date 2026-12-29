@@ -5,6 +5,7 @@ import type { LaunchStatus, Worktree } from '@ruimte/contracts';
 import { makeChatFixture, retire } from '../chat/chat-manager.fixture.test.ts';
 import type { ChatManager } from '../chat/chat-manager.ts';
 import type { ChatRecorder } from '../chat/chat-test-helpers.ts';
+import { instanceKey } from '../disk/place-key.ts';
 import type { OutboxWork, RunBeforeStartEntry } from '../outbox/outbox.ts';
 import { settle as flush } from '../testing/settle.ts';
 import { BeforeStartLaunches, BeforeStartStore, SETUP_LIMIT_MS, type BeforeStartDeps } from './before-start.ts';
@@ -120,7 +121,7 @@ function deps(): BeforeStartDeps {
         outputOf: async () => output,
         projectOf: () => placed,
         isPeerChat: (chatId) => peerChats.has(chatId),
-        placeOf: () => 'machine',
+        placeOf: () => null,
         folderOf: (projectId) => (projectId === 'p1' ? '/repo' : null),
         worktreesOf: async () => worktrees,
         pathInRepo: async () => '',
@@ -758,7 +759,7 @@ describe('a chat of a project whose environment is not ready', () => {
 test('a worktree at the same path in another place is prepared on its own', async () => {
     await choose();
     store.markPrepared('p1', WORKTREE, MADE_AT);
-    setup = new BeforeStartLaunches({ ...deps(), placeOf: () => 'dev/box' });
+    setup = new BeforeStartLaunches({ ...deps(), placeOf: () => instanceKey('dev/box', 'one') });
     await open();
     await untilRuns(1);
     runs[0]!.end();

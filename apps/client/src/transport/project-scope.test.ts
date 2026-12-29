@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { REQUEST_SCHEMAS, type ProjectSummary } from '@ruimte/contracts';
 import { useProject } from '@/state/project';
-import { insideProjectIdFor, isOwnFsChange, scopeRequest } from './project-scope';
+import { insideProjectIdFor, isOwnFsChange, onMachineDisk, scopeRequest } from './project-scope';
 
 const ALL = { features: Object.keys(REQUEST_SCHEMAS) };
 const OLDER = { features: ['fs.list'] };
@@ -27,7 +27,7 @@ afterEach(() => {
 });
 
 describe('requests of a project inside an environment', () => {
-    const LOCATION = { environment: 'box/containers', instance: 'one', title: 'One' };
+    const LOCATION = { environment: 'box/containers', instance: 'one', title: 'One', worktreeRoots: ['/workspaces/worktree/atlas'] };
 
     test('carry its id on file, byte and git requests about its own folders', () => {
         openProject(LOCATION);
@@ -61,21 +61,34 @@ describe('requests of a project inside an environment', () => {
     test('ask which repository its checkout is inside it', () => {
         openProject(LOCATION);
         expect(scopeRequest('machine-a', ALL, 'git.identity', { paths: ['/workspaces/atlas'] })).toEqual({ paths: ['/workspaces/atlas'], projectId: 'p1' });
-        // One request runs in one place: a list that also names a folder of the machine stays on the machine.
-        expect(scopeRequest('machine-a', ALL, 'git.identity', { paths: ['/workspaces/atlas', '/Users/me/lib'] })).toEqual({
-            paths: ['/workspaces/atlas', '/Users/me/lib']
-        });
-        // Paths relative to a checkout are not folders of their own.
-        expect(scopeRequest('machine-a', ALL, 'git.stage', { cwd: '/Users/me/lib', paths: ['/workspaces/atlas'], staged: true })).toEqual({
-            cwd: '/Users/me/lib',
-            paths: ['/workspaces/atlas'],
-            staged: true
-        });
     });
 
-    test('leave a path outside its folders, another machine and an older machine alone', () => {
+    test('carry its id for a path outside its folders too, so the machine refuses it instead of reading its own disk', () => {
         openProject(LOCATION);
-        expect(scopeRequest('machine-a', ALL, 'fs.list', { path: '/Users/me/Desktop' })).toEqual({ path: '/Users/me/Desktop' });
+        expect(scopeRequest('machine-a', ALL, 'fs.read', { path: '/tmp/out.log' })).toEqual({ path: '/tmp/out.log', projectId: 'p1' });
+        expect(scopeRequest('machine-a', ALL, 'git.diff', { cwd: '/workspaces/worktree/repository/fix' })).toMatchObject({ projectId: 'p1' });
+        expect(scopeRequest('machine-a', ALL, 'bytes.read', { resource: { kind: 'file', path: '/tmp/a.png' }, offset: 0, length: 10 })).toMatchObject({
+            resource: { projectId: 'p1' }
+        });
+        expect(insideProjectIdFor('machine-a', ALL, '/tmp/a.png')).toBe('p1');
+    });
+
+    test('stay on the machine when they say so, or name a path no environment has', () => {
+        openProject(LOCATION);
+        expect(JSON.stringify(scopeRequest('machine-a', ALL, 'fs.list', onMachineDisk({ path: '/Users/me/Desktop' })))).toBe('{"path":"/Users/me/Desktop"}');
+        expect(scopeRequest('machine-a', ALL, 'fs.list', { path: 'C:\\Users\\me' })).toEqual({ path: 'C:\\Users\\me' });
+        expect(insideProjectIdFor('machine-a', ALL, 'C:\\Users\\me\\a.png')).toBeNull();
+    });
+
+    test('let go of a watch an earlier project of the machine began where it began', () => {
+        openProject(LOCATION);
+        expect(scopeRequest('machine-a', ALL, 'fs.unwatch', { path: '/Users/me/lib' })).toEqual({ path: '/Users/me/lib' });
+        expect(scopeRequest('machine-a', ALL, 'git.unwatch', { cwd: '/Users/me/lib' })).toEqual({ cwd: '/Users/me/lib' });
+        expect(scopeRequest('machine-a', ALL, 'fs.unwatch', { path: '/workspaces/worktree/atlas/fix' })).toMatchObject({ projectId: 'p1' });
+    });
+
+    test('leave another machine and an older machine alone', () => {
+        openProject(LOCATION);
         expect(scopeRequest('machine-b', ALL, 'fs.list', { path: '/workspaces/atlas' })).toEqual({ path: '/workspaces/atlas' });
         expect(scopeRequest('machine-a', OLDER, 'fs.list', { path: '/workspaces/atlas' })).toEqual({ path: '/workspaces/atlas' });
         expect(scopeRequest('machine-a', ALL, 'chat.list', {})).toEqual({});
@@ -114,17 +127,6 @@ describe('requests of a project inside an environment', () => {
         openProject(LOCATION);
         const payload = { path: '/workspaces/atlas', from: 'files', haves: [], name: 'Handoff' } as const;
         expect(scopeRequest('machine-a', ALL, 'git.bundle', payload)).toEqual({ ...payload, projectId: 'p1' });
-    });
-
-    test('reach the worktree root the machine names, the home fallback inside, and no longer the default beside it', () => {
-        openProject({ ...LOCATION, worktreeRoot: '/home/node/worktree/atlas' });
-        expect(scopeRequest('machine-a', ALL, 'git.diff', { cwd: '/home/node/worktree/atlas/feature' } as never)).toMatchObject({ projectId: 'p1' });
-        expect(scopeRequest('machine-a', ALL, 'fs.read', { path: '/home/node/worktree/atlas/feature/a.ts' })).toEqual({
-            path: '/home/node/worktree/atlas/feature/a.ts',
-            projectId: 'p1'
-        });
-        expect(insideProjectIdFor('machine-a', ALL, '/home/node/worktree/atlas/feature/a.png')).toBe('p1');
-        expect(scopeRequest('machine-a', ALL, 'fs.read', { path: '/workspaces/worktree/atlas/a.ts' })).toEqual({ path: '/workspaces/worktree/atlas/a.ts' });
     });
 
     test('take a watch event only of that project on its machine', () => {

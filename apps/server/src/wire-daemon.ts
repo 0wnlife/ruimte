@@ -99,7 +99,7 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
     const stores = provide('stores', await loadAgentStores(home, seams.clock));
     const computer = provide('computer', createComputer(runtime, stores.computerStore, stores.lifecycle, later));
     const stats = provide('stats', await wireUsageStats(home, identity, machine.auth, launcher));
-    const providers = provide('providers', await wireProviders(config, () => computer.start(), stats.flush, seams, environments.launch));
+    const providers = provide('providers', await wireProviders(config, () => computer.start(), stats.flush, seams, environments.places));
     environments.environments.useAgents(environmentAgents(providers));
     const agents = provide(
         'agents',
@@ -143,7 +143,7 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
             (projectId) => projects.store.index.folderOf(projectId),
             () => deniedRuimtePorts([servedPort, config.lanPort, config.externalPort].filter((port) => port !== null)),
             seams,
-            environments.environments.worktreeRootOf
+            environments.environments
         )
     );
     const devices = provide('devices', wireDevices(runtime, computer, stores.lifecycle, machine.machineHome, seams));

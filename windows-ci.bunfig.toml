@@ -52,6 +52,9 @@ pathIgnorePatterns = [
     "apps/server/src/voice/voice-daemon.test.ts",
     "apps/server/src/wiring/chat-move.test.ts",
     "apps/server/src/wiring/chat-title.test.ts",
+    "apps/server/src/wiring/language.test.ts",
+    "apps/server/src/wiring/located-launches.test.ts",
+    "apps/server/src/wiring/located-refusals.test.ts",
     "apps/server/src/wiring/projects.test.ts",
     "apps/server/src/wiring/routine-resume.test.ts",
 ]

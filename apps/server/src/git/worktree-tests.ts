@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import type { Worktree, WorktreeSize, WorktreeTests } from '@ruimte/contracts';
 import { z } from 'zod';
+import type { PlaceKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
 import { JsonFileStore } from '../json-file-store.ts';
 import type { CheckpointService } from './checkpoints.ts';
@@ -75,7 +76,7 @@ export interface WorktreeTestsOptions {
     /* Whether the launch is still the project's choice and still waits on a person's approval. */
     unapproved(launch: TestLaunch, path: string): Promise<boolean>;
     /* Runs `work` with git where `place` is, or not at all while that is not ready; `placeReady` then makes up for it. */
-    onPlace(place: string, work: () => void): void;
+    onPlace(place: PlaceKey | null, work: () => void): void;
     now(): number;
 }
 
@@ -186,7 +187,7 @@ export class WorktreeTestStore {
     }
 
     /* An instance is ready again: whoever listens hears of each worktree there, since a change meanwhile told nobody. */
-    placeReady(place: string): void {
+    placeReady(place: PlaceKey): void {
         for (const key of new Set([...this.records.keys(), ...this.pending.keys()])) {
             const worktree = worktreeOfKey(key);
 
@@ -196,14 +197,17 @@ export class WorktreeTestStore {
         }
     }
 
-    /* The worktrees of a repository at `place` with their tests and how much each changed; one whose folder is gone has neither. */
-    async describeAll<T extends ListedWorktree>(worktrees: readonly T[], place: string): Promise<Array<T & { tests?: WorktreeTests; size?: WorktreeSize }>> {
+    /* The worktrees of a repository at `place`, null for the machine, with their tests and how much each changed; one whose folder is gone has neither. */
+    async describeAll<T extends ListedWorktree>(
+        worktrees: readonly T[],
+        place: PlaceKey | null
+    ): Promise<Array<T & { tests?: WorktreeTests; size?: WorktreeSize }>> {
         return await Promise.all(
             worktrees.map(async (worktree) => (worktree.missing === true ? worktree : { ...worktree, ...(await this.describe(worktree, place)) }))
         );
     }
 
-    async describe(worktree: ListedWorktree, place: string): Promise<{ tests: WorktreeTests; size?: WorktreeSize }> {
+    async describe(worktree: ListedWorktree, place: PlaceKey | null): Promise<{ tests: WorktreeTests; size?: WorktreeSize }> {
         const { path, from, madeAt, work } = worktree;
         const placed = { place, path };
         const key = worktreeKey(placed);
@@ -292,7 +296,7 @@ export class WorktreeTestStore {
         for (const known of [...this.records.keys()]) {
             const { place, path } = worktreeOfKey(known);
 
-            if (known !== key && place === 'machine' && !existsSync(path)) {
+            if (known !== key && place === null && !existsSync(path)) {
                 this.records.delete(known);
             }
         }

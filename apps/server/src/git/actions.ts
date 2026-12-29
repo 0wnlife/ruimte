@@ -136,8 +136,7 @@ export class GitActions {
             try {
                 const result = await streamCommand('git', [...(options.network === true ? LOW_SPEED : []), ...args], top, {
                     onLine: (line) => sink(phase, line),
-                    onSpawn: (kill) => job.hold(kill),
-                    group: true
+                    onSpawn: (kill) => job.hold(kill)
                 });
                 const text = textOf(result.stdout, result.stderr);
                 output.push(text);

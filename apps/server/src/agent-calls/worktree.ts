@@ -1,9 +1,10 @@
 import { ToolRefusal } from '@adecore/agents/context';
 import { slugOf, type GitRepo, type UncopiedFile } from '@ruimte/contracts';
-import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
+import { currentGit, gitPaths, realOfGit } from '../git/executor.ts';
 import { realOfNearestGit } from '../git/repo-files.ts';
-import { currentGit, gitPaths, realOfGit } from '../git/run.ts';
 import type { WorktreeWant } from '../git/worktree-host.ts';
 import { worktreePlaceOf, type WorktreePlace } from '../git/worktree-place.ts';
 import { makesSet } from '../git/worktree-sets.ts';

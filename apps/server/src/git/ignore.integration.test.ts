@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, spyOn } from 'bun:test';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
+import { afterEach, beforeEach, test } from '../testing/machine-test.ts';
 import { ignoredPaths } from './ignore.ts';
 import * as run from './run.ts';
 import { gitIn } from './test-repo.ts';

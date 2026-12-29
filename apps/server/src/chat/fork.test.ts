@@ -19,16 +19,24 @@ import {
 } from '@ruimte/contracts';
 import { CONTEXT_LEAD, toolsNote } from '../context/context-note.ts';
 import { RUIMTE_UI_FENCE } from '../context/ui-fence.ts';
+import { storedPlace } from '../disk/fs-place.ts';
 import { MachineHome } from '../disk/machine-home.ts';
+import { instanceKey, type PlaceKey } from '../disk/place-key.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
+import { currentGit } from '../git/executor.ts';
+import type { Worktrees } from '../git/worktrees.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
 import { ProviderRegistry } from '../providers/registry.ts';
+import { placeInside } from '../testing/fake-instance.ts';
+import { FakeProjectFs } from '../testing/fake-project-fs.ts';
+import { scriptedGit } from '../testing/scripted-git.ts';
 import { bootTestDaemon, releasedProject, type TestDaemon } from '../testing/test-daemon.ts';
 import { NoCheckpoints, NoWorktrees } from '../testing/test-seams.ts';
 import { testChatManager } from './chat-manager-test-helpers.ts';
 import { retire } from './chat-manager.fixture.test.ts';
 import { ChatManager } from './chat-manager.ts';
 import { assistantTexts, turnsOf } from './chat-test-helpers.ts';
-import { chatForkDeps, forkChat, itemsThrough, type ChatForkDeps } from './fork.ts';
+import { chatForkDeps, forkChat, itemsThrough, readForkInfo, type ChatForkDeps } from './fork.ts';
 import { forkLead, leadProject, removeNodes, sayAndSettle, writeTranscript } from './lead-chat-test-helpers.ts';
 
 const forkProviders = new ProviderRegistry();
@@ -409,6 +417,7 @@ describe('forkChat', () => {
                 return 'thread-2';
             },
             forkSession: async () => null,
+            inPlaceOf: async (_chatId, work) => await work(),
             branchesOf: async () => null,
             addWorktree: async () => Promise.reject(new Error('no worktrees here')),
             treeExists: async () => false,
@@ -516,34 +525,6 @@ describe('forkChat', () => {
         expect(asked.sidecars.map(({ from, to }) => [from, to])).toEqual([['chat-lead', result.info.chatId]]);
         const { kept } = asked.sidecars[0]!;
         expect(items.filter((item) => kept.item(item.id)).map((item) => item.id)).toEqual(['turn-1', 'user-1']);
-    });
-
-    test('a fork of a chat that runs in another project runs there too, on the canvas only', async () => {
-        const items = [turn('turn-1', { lastUuid: 'u-1' }), user('user-1', 'turn-1')];
-        const { deps } = stub({ info: info('claude'), items });
-        const bound: Array<ReadonlyMap<string, string> | undefined> = [];
-        const placed: ChatForkDeps = {
-            ...deps,
-            placementOf: (id) => (id === 'chat-lead' ? { projectId: 'backend', folder: '/work/backend' } : null),
-            mutate: (projectId, apply) =>
-                deps.mutate(projectId, async (content, context) => {
-                    const mutation = await apply(content, context);
-                    bound.push(mutation.bindProjects);
-                    return mutation;
-                })
-        };
-
-        const onCanvas = await forkChat(placed, { chatId: 'chat-lead', turnId: 'turn-1' });
-        expect(onCanvas.nodeId).toBe(onCanvas.info.chatId);
-        expect([...(bound[0] ?? [])]).toEqual([[onCanvas.info.chatId, 'backend']]);
-
-        // A view of its own has no frame to show the project, so the store would refuse a placement there.
-        await forkChat(placed, { chatId: 'chat-lead', turnId: 'turn-1', asView: true });
-        expect(bound[1]).toBeUndefined();
-
-        // A chat that runs in the project of its canvas gives its fork no placement.
-        await forkChat({ ...placed, placementOf: () => null }, { chatId: 'chat-lead', turnId: 'turn-1' });
-        expect(bound[2]).toBeUndefined();
     });
 
     test('a quote keeps its source in a fork, with the reply it names', async () => {
@@ -888,7 +869,7 @@ describe('forking a Codex chat', () => {
         });
 
     /* A Codex chat of four finished turns, and fork deps on a canvas holding it. */
-    const fourCodexTurns = async () => {
+    const fourCodexTurns = async (project: { fs?: ProjectFs; worktrees?: Worktrees } = {}) => {
         await manager.core.create({ chatId: 'chat-lead', provider: 'codex', cwd: home });
         for (const word of ['alpha', 'bravo', 'charlie', 'delta']) {
             const before = turnsOf(manager.core.get('chat-lead')!.thread.list()).length;
@@ -904,6 +885,7 @@ describe('forking a Codex chat', () => {
             machine: { nodeSize: (kind) => NODE_SIZE[kind] },
             projects: {
                 locate: () => ({ projectId: 'p1', folder: home, standing: 'node', canvasId: 'main' }),
+                ...(project.fs === undefined ? {} : { fsOf: () => project.fs! }),
                 read: canvas.read,
                 mutate: canvas.mutate
             }
@@ -913,7 +895,7 @@ describe('forking a Codex chat', () => {
             host,
             titleFor: () => 'Lexer',
             lineage: new AgentLineageStore(home),
-            worktrees: new NoWorktrees(home, { in: () => [], stop: async () => undefined }),
+            worktrees: project.worktrees ?? new NoWorktrees(home, { in: () => [], stop: async () => undefined }),
             checkpoints: new NoCheckpoints(home, new MachineHome(home))
         });
         return { lead, turns: turnsOf(lead.thread.list()), deps };
@@ -932,6 +914,35 @@ describe('forking a Codex chat', () => {
         expect(result.info.agentSessionId).toStartWith('fork-');
         expect(lead.running).toBe(true);
         expect(turnsOf((await new ChatStore(home).read(result.nodeId))!.items)).toHaveLength(2);
+    });
+
+    test('a chat of a project inside an environment reads its branches and its worktree with git there', async () => {
+        const places: Array<PlaceKey | null> = [];
+        const asked = (): void => void places.push(storedPlace(currentGit().fs.place));
+
+        class PlacedWorktrees extends NoWorktrees {
+            override async branches(): Promise<string[]> {
+                asked();
+                return ['main'];
+            }
+
+            override async addFresh(): Promise<never> {
+                asked();
+                throw new Error('no room inside');
+            }
+        }
+
+        const { turns, deps } = await fourCodexTurns({
+            fs: new FakeProjectFs({ place: placeInside({ environment: 'dev/box', instance: 'one' }), spawn: scriptedGit({}) }).seed({
+                [`${home}/README.md`]: 'inside'
+            }),
+            worktrees: new PlacedWorktrees(home, { in: () => [], stop: async () => undefined })
+        });
+        const wanted = { chatId: 'chat-lead', turnId: turns[3]!.id };
+
+        expect(await readForkInfo(deps, wanted)).toMatchObject({ repository: true, branches: ['main'] });
+        await expect(forkChat(deps, { ...wanted, worktree: {} })).rejects.toThrow('no room inside');
+        expect(places).toEqual(Array(3).fill(instanceKey('dev/box', 'one')));
     });
 
     test('a working chat forks natively from a turn that ended, and only to Codex', async () => {

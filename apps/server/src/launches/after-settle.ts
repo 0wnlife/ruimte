@@ -3,11 +3,12 @@ import type { OutboxOutcome } from '@adecore/agents/coordination';
 import type { AgentEvent } from '@adecore/agents/host';
 import { chatActivity, type ChatItem, type ChatTurnItem, type LaunchStatus } from '@ruimte/contracts';
 import { z } from 'zod';
+import { isInside, pathsOf } from '../disk/paths.ts';
 import { errorText } from '../error-text.ts';
 import type { TestLaunch, WorktreeFiles } from '../git/worktree-tests.ts';
 import type { OutboxWork, RunAfterSettleEntry } from '../outbox/outbox.ts';
 import type { LaunchRunner, WorktreeRun } from './runner.ts';
-import { LaunchError, pathsOf, waitsForEnvironment, within, type LaunchStore, type ResolvedLaunch } from './store.ts';
+import { LaunchError, waitsForEnvironment, type LaunchStore, type ResolvedLaunch } from './store.ts';
 import { loadStoredChat } from './stored-chat.ts';
 import { WorktreeChoicesSchema, WorktreeChoiceStore } from './worktree-choices.ts';
 
@@ -302,6 +303,6 @@ export class AfterSettleLaunches {
             return null;
         }
         const worktrees = await this.deps.worktreesOf(folder, projectId);
-        return worktrees.find((path) => within(path, cwd)) ?? null;
+        return worktrees.find((path) => isInside(pathsOf(path), path, cwd)) ?? null;
     }
 }

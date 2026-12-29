@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import nodePath, { posix } from 'node:path';
 import { CodedError, SYSTEM_WATCH, type DirectoryWatcher, type Settled, type WatchSeams } from '@adecore/agents';
 import { Serializer } from '@adecore/utils/async';
-import { climbsOut, isWithin } from '@adecore/utils/path';
 import {
     PRIVATE_DIR,
     PROJECT_DIR,
@@ -27,10 +26,12 @@ import {
     type LaunchesSharedFile
 } from '@ruimte/contracts';
 import { ClientSinks } from '../client-sinks.ts';
-import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import { isInside, pathsOf } from '../disk/paths.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
+import { gitExecutorOn, onGit } from '../git/executor.ts';
 import { cachedRepos } from '../git/repo-cache.ts';
-import { gitExecutorOn, onGit } from '../git/run.ts';
 import { counterpartOf, type WorktreePlace } from '../git/worktree-place.ts';
 import type { WorktreePort } from '../git/worktree-ports.ts';
 import { PairedWriteRaced, PairedWriteStuck, recoverPaired, writePaired, type PairedFile } from '../projects/paired-write.ts';
@@ -177,19 +178,6 @@ interface LoadedLaunches {
     settle: Settled | null;
 }
 
-/* The path flavor of a folder: one inside an environment is POSIX on every machine, one here is the machine's own. */
-export function pathsOf(folder: string): typeof posix {
-    return folder.startsWith('/') ? posix : nodePath;
-}
-
-/* Whether `path` is `root` or below it, in the flavor of `root`. */
-export function within(root: string, path: string): boolean {
-    if (pathsOf(root) === nodePath) {
-        return isWithin(root, path);
-    }
-    return !climbsOut(posix.relative(root, path)) && !posix.isAbsolute(posix.relative(root, path));
-}
-
 function pendingPathIn(folder: string): string {
     return pathsOf(folder).join(folder, PROJECT_DIR, PRIVATE_DIR, PENDING_FILE);
 }
@@ -238,10 +226,10 @@ function worktreesKeyOf(launchId: string): string {
  */
 function worktreesDigestOf(resolved: Pick<ResolvedLaunch, 'folder' | 'command' | 'cwd' | 'env'>): string | null {
     const paths = pathsOf(resolved.folder);
-    const inside = paths.relative(resolved.folder, resolved.cwd);
-    if (climbsOut(inside) || paths.isAbsolute(inside)) {
+    if (!isInside(paths, resolved.folder, resolved.cwd)) {
         return null;
     }
+    const inside = paths.relative(resolved.folder, resolved.cwd);
     return JSON.stringify(['worktrees', resolved.command, inside.split(paths.sep).join('/'), sortedEnv(resolved.env)]);
 }
 
@@ -944,7 +932,7 @@ export class LaunchStore {
 
     /* Git, and the paths it answers for, on the file system of the project. */
     private whereGitRuns<T>(fs: ProjectFs, work: () => Promise<T>): Promise<T> {
-        return fs.key === 'machine' ? work() : onGit(gitExecutorOn(fs), work);
+        return onGit(gitExecutorOn(fs), work);
     }
 
     private watch(projectId: string, state: LoadedLaunches, fs: ProjectFs): void {
@@ -1050,7 +1038,7 @@ function problemIn(folder: string, worktrees: readonly string[], launches: reado
                 continue;
             }
             const path = launchCwdOf(folder, { cwd });
-            if (!within(folder, path) && !worktrees.some((root) => within(root, path))) {
+            if (![folder, ...worktrees].some((root) => isInside(pathsOf(root), root, path))) {
                 return `The folder of "${launch.name}" is outside the project: ${path}`;
             }
         }

@@ -1,10 +1,12 @@
 import { posix, win32 } from 'node:path';
 import { PROJECT_DIR, type GitRepo, type GitReposResult } from '@ruimte/contracts';
+import { orUnseen } from '../disk/fs-error.ts';
 import { parseSharedFile, PROJECT_FILE } from '../projects/project-files.ts';
-import { readIdeaName } from '../projects/project-identity.ts';
+import { IDEA_NAME_FILE, ideaNameIn, NAME_MAX_BYTES } from '../projects/project-identity.ts';
+import { currentGit, gitBelow, gitInside, gitPaths, realOfGit } from './executor.ts';
 import { ignoredPaths } from './ignore.ts';
 import { readRepoText, repoFileExists } from './repo-files.ts';
-import { currentGit, gitBelow, gitInside, gitPaths, repositoryRoot, rootAsAsked } from './run.ts';
+import { repositoryRoot, rootAsAsked } from './run.ts';
 import { initializedSubmodules } from './worktree-submodules.ts';
 
 // Past this the panel draws more sections than anybody reads, and every one of them costs a status run.
@@ -60,20 +62,44 @@ export function repoLabel(folder: string, path: string, platform: NodeJS.Platfor
         : within.split(paths.sep).join('/');
 }
 
+/* A small file that names a checkout, or null. A name is a nicety, so one that cannot be read never costs the list. */
+async function namingFile(path: string, maxBytes?: number): Promise<string | null> {
+    try {
+        return await readRepoText(path, maxBytes);
+    } catch {
+        return null;
+    }
+}
+
+/* Where a file of a checkout really is, or null when it is not there or a link takes it out of the checkout. */
+async function inCheckout(checkout: string, name: string): Promise<string | null> {
+    const [root, file] = await Promise.all([orUnseen(realOfGit(checkout)), orUnseen(realOfGit(gitPaths().join(checkout, name)))]);
+
+    return root !== null && file !== null && gitBelow(root, file) ? file : null;
+}
+
 /* The name a checkout declares: the name of the Ruimte project in it, else its `.idea/.name`. */
 async function declaredName(path: string): Promise<string | undefined> {
-    try {
-        // Parsed in place: reading it through the store would set a corrupt file aside, in a folder that is not open.
-        const text = await readRepoText(gitPaths().join(path, PROJECT_DIR, PROJECT_FILE));
-        const read = text === null ? null : parseSharedFile(text);
-        if (read?.kind === 'ok') {
-            return read.document.file.name;
+    const { join } = gitPaths();
+    const text = await namingFile(join(path, PROJECT_DIR, PROJECT_FILE));
+
+    if (text !== null) {
+        try {
+            // Parsed in place: reading it through the store would set a corrupt file aside, in a folder that is not open.
+            const read = parseSharedFile(text);
+
+            if (read.kind === 'ok') {
+                return read.document.file.name;
+            }
+        } catch {
+            // Not a project file after all: the editor's name is next.
         }
-    } catch {
-        // No project file, or one that cannot be read: the editor's name is next.
     }
-    // Read on the file system git runs on, inside an environment through its files, under the same jail.
-    return (await readIdeaName(path, currentGit().fs)) ?? undefined;
+
+    const idea = await inCheckout(path, IDEA_NAME_FILE);
+    const named = idea === null ? null : await namingFile(idea, NAME_MAX_BYTES);
+
+    return (named === null ? null : ideaNameIn(named)) ?? undefined;
 }
 
 function inOrder(repos: readonly GitRepo[]): GitRepo[] {
@@ -87,18 +113,13 @@ function inOrder(repos: readonly GitRepo[]): GitRepo[] {
 
 /* Whether a folder is a checkout. A submodule and a linked worktree carry `.git` as a file rather
    than a directory, and both are one. */
-function isCheckout(dir: string): Promise<boolean> {
-    return repoFileExists(gitPaths().join(dir, '.git'));
+async function isCheckout(dir: string): Promise<boolean> {
+    return (await orUnseen(repoFileExists(gitPaths().join(dir, '.git')))) ?? false;
 }
 
 /* The checkouts directly in a folder. A second level would cost a readdir per folder and only pays off for a `packages/*` layout. */
 async function scan(folder: string): Promise<string[]> {
-    let entries;
-    try {
-        entries = await currentGit().fs.list(folder, { depth: 1 });
-    } catch {
-        return [];
-    }
+    const entries = (await orUnseen(currentGit().fs.names(folder))) ?? [];
     const candidates = entries.filter((entry) => entry.kind === 'directory' && !SKIPPED.has(entry.name)).map((entry) => gitPaths().join(folder, entry.name));
     // Outside a repository nothing is ignored, which is the answer `check-ignore` gives there anyway.
     const ignored = await ignoredPaths(candidates, folder);

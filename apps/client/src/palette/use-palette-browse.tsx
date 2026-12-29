@@ -68,12 +68,12 @@ async function requestBrowse(endpointId: string, partialPath: string, cwd: strin
 }
 
 /* Whether a typed path names a folder inside the open project's environment: relative to its folder, or in its own folders there. */
-function browsesInside(folder: string, path: string, worktreeRoot: string | undefined): boolean {
+function browsesInside(folder: string, path: string, worktreeRoots: readonly string[] | undefined): boolean {
     const trimmed = path.trim();
     if (trimmed.startsWith('~')) {
         return false;
     }
-    return !trimmed.startsWith('/') || isInsideRoots(insideRootsOf(folder, worktreeRoot), posixResolve(folder, trimmed));
+    return !trimmed.startsWith('/') || isInsideRoots(insideRootsOf(folder, worktreeRoots), posixResolve(folder, trimmed));
 }
 
 /* A POSIX path against a folder, `.` and `..` taken out, as a path inside an environment is on every machine. */
@@ -171,7 +171,7 @@ export function usePaletteBrowse(context: PaletteContext, blocked: boolean) {
             if (currentEndpointId !== endpointId) {
                 return null;
             }
-            return location === undefined || folder === null || browsesInside(folder, path, location.worktreeRoot) ? folder : null;
+            return location === undefined || folder === null || browsesInside(folder, path, location.worktreeRoots) ? folder : null;
         },
         [currentEndpointId, folder, location]
     );
@@ -380,7 +380,7 @@ export function usePaletteBrowse(context: PaletteContext, blocked: boolean) {
     const submitPath = (path: string): void => {
         close();
         // A folder of a project inside an environment opens as a project in the same place, never as a folder of the machine.
-        if (location !== undefined && folder !== null && browseEndpointId === currentEndpointId && browsesInside(folder, path, location.worktreeRoot)) {
+        if (location !== undefined && folder !== null && browseEndpointId === currentEndpointId && browsesInside(folder, path, location.worktreeRoots)) {
             void openFolderOn(browseEndpointId, posixResolve(folder, path), offer === 'create', location);
             return;
         }

@@ -1,6 +1,7 @@
 import { PROVENANCE_LIMITS, type ProvenanceCommit } from '@ruimte/contracts';
 import { useEffect, useState } from 'react';
 import { useEndpointId } from '@/state/current-endpoint';
+import { useInsideProject } from '@/state/project';
 import { orNull } from '@/transport-api/transport';
 import { useMachineAnswers } from '@/transport/features';
 import { useTransportStatus } from '@/transport/status';
@@ -19,7 +20,9 @@ export function useCommitChats(commits: readonly AskedCommits[]): ReadonlyMap<st
     const transport = useTransport();
     const endpointId = useEndpointId();
     const connected = useTransportStatus() === 'open';
-    const answers = useMachineAnswers(endpointId, 'provenance.commits');
+    // The machine keeps this by the path of a checkout of its own, where the path of a project inside an environment may be another repository.
+    const inside = useInsideProject();
+    const answers = useMachineAnswers(endpointId, 'provenance.commits') && !inside;
     const [nonce, setNonce] = useState(0);
     const [held, setHeld] = useState<{ endpointId: string; byHash: ReadonlyMap<string, ProvenanceCommit> } | null>(null);
     // As a string, so a list that is built again with the same commits asks nothing.

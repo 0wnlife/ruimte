@@ -1,9 +1,11 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import machinePath, { type posix, type win32 } from 'node:path';
+import machinePath from 'node:path';
 import { fileExists } from '@adecore/utils/fs';
 import { isRecord } from '@adecore/utils/record';
 import { freeSlug, type LaunchConfig, type LaunchConfigEnv, type LaunchConfigKind, type LaunchSuggestion } from '@ruimte/contracts';
+import { orUnseen } from '../disk/fs-error.ts';
+import { isInside, type PathFlavor } from '../disk/paths.ts';
 import { readAll, type ProjectFs } from '../disk/project-fs.ts';
 import { shellQuote } from '../shell-quote.ts';
 import { readVscodeLaunch } from './vscode.ts';
@@ -17,7 +19,7 @@ const MAX_DETECT_FILE_BYTES = 1024 * 1024;
  */
 export interface DetectDisk {
     /* The path flavor of that disk: the machine's own, or POSIX inside an environment on every machine. */
-    paths: DetectPaths;
+    paths: PathFlavor;
     /* The person's home folder there, which a configuration may write paths with; null when it is not known. */
     home: string | null;
     text(path: string): Promise<string | null>;
@@ -25,38 +27,8 @@ export interface DetectDisk {
     entries(directory: string): Promise<{ name: string; file: boolean; directory: boolean }[]>;
 }
 
-/* The path operations detection makes, in one flavor, so a path inside is never taken apart by the machine's rules. */
-export interface DetectPaths {
-    basename(path: string): string;
-    dirname(path: string): string;
-    join(...paths: string[]): string;
-    relative(from: string, to: string): string;
-    resolve(...paths: string[]): string;
-    isAbsolute(path: string): boolean;
-    sep: string;
-    within(folder: string, path: string): boolean;
-}
-
-export function detectPathsOf(flavor: typeof posix | typeof win32): DetectPaths {
-    return {
-        basename: (path) => flavor.basename(path),
-        dirname: (path) => flavor.dirname(path),
-        join: (...paths) => flavor.join(...paths),
-        relative: (from, to) => flavor.relative(from, to),
-        resolve: (...paths) => flavor.resolve(...paths),
-        isAbsolute: (path) => flavor.isAbsolute(path),
-        sep: flavor.sep,
-        within: (folder, path) => {
-            const rel = flavor.relative(folder, path);
-            return rel !== '..' && !rel.startsWith(`..${flavor.sep}`) && !flavor.isAbsolute(rel);
-        }
-    };
-}
-
-const MACHINE_PATHS = detectPathsOf(machinePath);
-
 export const MACHINE_DISK: DetectDisk = {
-    paths: MACHINE_PATHS,
+    paths: machinePath,
     home: homedir(),
     text: (path) => readFile(path, 'utf8').catch(() => null),
     exists: fileExists,
@@ -70,24 +42,20 @@ export const MACHINE_DISK: DetectDisk = {
 
 /* Detection's reads through a project's file system port; the machine's own disk keeps the calls it always made. */
 export function detectDiskOf(fs: ProjectFs, home: string | null): DetectDisk {
-    if (fs.key === 'machine') {
+    if (fs.place.kind === 'machine') {
         return MACHINE_DISK;
     }
     return {
-        paths: detectPathsOf(fs.path),
+        paths: fs.path,
         home,
         text: (path) =>
             readAll(fs, path, MAX_DETECT_FILE_BYTES).then(
                 (bytes) => new TextDecoder().decode(bytes),
                 () => null
             ),
-        exists: (path) =>
-            fs.lstat(path).then(
-                () => true,
-                () => false
-            ),
+        exists: async (path) => (await orUnseen(fs.lstat(path))) !== null,
         entries: async (directory) =>
-            (await fs.list(directory, { depth: 1 }).catch(() => [])).map((entry) => ({
+            ((await orUnseen(fs.names(directory))) ?? []).map((entry) => ({
                 name: entry.name,
                 file: entry.kind === 'file',
                 directory: entry.kind === 'directory'
@@ -219,7 +187,7 @@ class PathScope {
     private readonly folder: string;
     private readonly projectDir: string;
     private readonly cwd: string;
-    private readonly paths: DetectPaths;
+    private readonly paths: PathFlavor;
     private readonly home: string | null;
 
     constructor({ folder, projectDir, paths, home }: RunFileContext, cwd: string = projectDir) {
@@ -244,7 +212,7 @@ class PathScope {
     path(value: string): string {
         const { paths } = this;
         const absolute = paths.resolve(this.cwd, this.expand(value));
-        if (!paths.within(this.folder, absolute)) {
+        if (!isInside(paths, this.folder, absolute)) {
             this.outside = true;
             return absolute;
         }
@@ -273,7 +241,7 @@ class PathScope {
 }
 
 interface RunFileContext {
-    paths: DetectPaths;
+    paths: PathFlavor;
     home: string | null;
     folder: string;
     projectDir: string;
@@ -362,7 +330,7 @@ function npmScript(configuration: XmlElement, context: RunFileContext): Built {
             env: envOf(configuration, inCwd)
         },
         detail: configuration.attributes.factoryName ?? 'npm',
-        outside: !paths.within(context.folder, cwd) || inCwd.outside
+        outside: !isInside(paths, context.folder, cwd) || inCwd.outside
     };
 }
 
@@ -393,7 +361,7 @@ function shellScript(configuration: XmlElement, context: RunFileContext): Built 
     return {
         launch: { id: '', name: configuration.attributes.name ?? 'Script', kind: 'task', cwd, command, env: envOf(configuration, inCwd) },
         detail: configuration.attributes.factoryName ?? 'Shell Script',
-        outside: !paths.within(context.folder, cwd) || inCwd.outside
+        outside: !isInside(paths, context.folder, cwd) || inCwd.outside
     };
 }
 
@@ -449,7 +417,7 @@ async function packageRunner(disk: DetectDisk, folder: string, cwd: string): Pro
         if (await disk.exists(paths.join(at, 'yarn.lock'))) {
             return 'yarn';
         }
-        if (at === folder || !paths.within(folder, at) || paths.dirname(at) === at) {
+        if (at === folder || !isInside(paths, folder, at) || paths.dirname(at) === at) {
             return 'npm run';
         }
     }
@@ -595,7 +563,7 @@ async function runFilesUnder(disk: DetectDisk, root: string, roots: ReadonlySet<
 /* What `$PROJECT_DIR$` stands for: the folder that holds the settings the file belongs to, else its checkout. */
 async function projectDirOf(disk: DetectDisk, file: string, root: string): Promise<string> {
     const { paths } = disk;
-    for (let at = paths.dirname(file); paths.within(root, at); at = paths.dirname(at)) {
+    for (let at = paths.dirname(file); isInside(paths, root, at); at = paths.dirname(at)) {
         if (await disk.exists(paths.join(at, '.idea'))) {
             return at;
         }
@@ -618,7 +586,7 @@ export async function detectLaunches(
 ): Promise<LaunchSuggestion[]> {
     const disk = options.disk ?? MACHINE_DISK;
     const { paths } = disk;
-    const roots = [folder, ...checkouts.filter((path) => path !== folder && paths.within(folder, path))];
+    const roots = [folder, ...checkouts.filter((path) => path !== folder && isInside(paths, folder, path))];
     const rootSet = new Set(roots);
     const budget = { directories: MAX_DIRECTORIES };
     const found: { built: Built; source: LaunchSuggestion['source']; path: string }[] = [];
@@ -661,7 +629,7 @@ export async function detectLaunches(
         if (cwd === undefined || cwd === '') {
             delete launch.cwd;
         } else {
-            launch.cwd = paths.within(folder, built.launch.cwd!) ? cwd : built.launch.cwd;
+            launch.cwd = isInside(paths, folder, built.launch.cwd!) ? cwd : built.launch.cwd;
         }
         if (launch.env === undefined) {
             delete launch.env;

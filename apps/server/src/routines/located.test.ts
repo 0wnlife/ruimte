@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { FakeWatch } from '@adecore/agents/testing';
 import { approvalPlace } from '../sessions/command-approvals.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { runCommandInside } from './command-run.ts';
 import { insideSkills } from './inside-skills.ts';
@@ -11,7 +12,7 @@ const PLACE = approvalPlace(FOLDER, { environment: 'ext/containers/box', instanc
 
 describe('the routines of a project inside an environment', () => {
     test('are read through its file system and approved under the instance and the path inside', async () => {
-        const fs = new FakeProjectFs({ key: 'ext/containers/box' }).seed({
+        const fs = new FakeProjectFs({ place: placeInside({ environment: 'ext/containers', instance: 'box' }) }).seed({
             [`${FOLDER}/.ruimte/routines.json`]: JSON.stringify({ version: 1, routines: [] })
         });
         const store = new RoutineStore({
@@ -41,7 +42,7 @@ describe('the routines of a project inside an environment', () => {
 
     test('run a command in a login shell inside, in the path there, with what it printed', async () => {
         const fs = new FakeProjectFs({
-            key: 'ext/containers/box',
+            place: placeInside({ environment: 'ext/containers', instance: 'box' }),
             spawn: () => ({ code: 3, stdout: new TextEncoder().encode('out\n'), stderr: 'err\n' })
         }).seed({ [`${FOLDER}/README.md`]: '' });
 
@@ -50,25 +51,24 @@ describe('the routines of a project inside an environment', () => {
         expect(result.exitCode).toBe(3);
         expect(new TextDecoder().decode(result.output)).toBe('out\nerr\n');
         expect(fs.ran.map((run) => [run.argv, run.options.cwd])).toEqual([[['sh', '-lc', 'make report'], FOLDER]]);
-        expect(fs.spawned).toEqual([]);
     });
 
-    test('run a command inside through the streaming run, with no clock, keeping what it printed to the cap as on the machine', async () => {
+    test('run a command inside with no clock, keeping what it printed to the cap as on the machine', async () => {
         const fs = new FakeProjectFs({
-            key: 'ext/containers/box',
+            place: placeInside({ environment: 'ext/containers', instance: 'box' }),
             spawn: () => ({ code: 0, stdout: new TextEncoder().encode('0123456789'), stderr: 'tail' })
         }).seed({ [`${FOLDER}/README.md`]: '' });
 
         const result = await runCommandInside(fs, FOLDER, 'make report', 4);
 
         expect(new TextDecoder().decode(result.output)).toBe('0123\n[Output cut at 4 bytes]\n');
-        expect(Object.keys(fs.ran[0]!.options).toSorted()).toEqual(['cwd', 'onOutput']);
+        expect(fs.ran[0]!.options).toMatchObject({ cwd: FOLDER, timeoutMs: null });
     });
 });
 
 describe('the skills of a project inside an environment', () => {
     test('are read there from its folder up to its repository, nearest first, never on the machine', async () => {
-        const fs = new FakeProjectFs({ key: 'ext/containers/box' }).seed({
+        const fs = new FakeProjectFs({ place: placeInside({ environment: 'ext/containers', instance: 'box' }) }).seed({
             '/workspaces/repo/.git/HEAD': 'ref: refs/heads/main',
             '/workspaces/repo/.claude/skills/deploy/SKILL.md': '---\nname: deploy\ndescription: From the repository\n---\n',
             '/workspaces/repo/web/.claude/skills/deploy/SKILL.md': '---\nname: deploy\ndescription: >-\n  From the\n  project\n---\n',

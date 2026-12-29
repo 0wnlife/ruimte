@@ -12,7 +12,7 @@ import { repairInterruptedMoves, type MoveRepairDeps } from '../chat/move-repair
 import { ownFolderOf } from '../chat/own-files.ts';
 import { isDirectory } from '../disk/is-directory.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
-import { gitOrThrow, readGit, repositoryRoot } from '../git/run.ts';
+import { gitOrThrow, readGit, repositoryRoot } from '../git/machine.ts';
 import type { ChatMoveHandlers } from '../handlers/chat.ts';
 import type { OutboxStore } from '../outbox/outbox.ts';
 import type { ProjectProposals } from '../projects/project-proposals.ts';

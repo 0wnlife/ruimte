@@ -26,9 +26,8 @@ const nativeEntry = `@typescript/typescript-${process.platform}-${process.arch}/
 
 function factsOf({ files = [], found, packageJson = null }: { files?: string[]; found?: string[]; packageJson?: string | null }): ProjectFacts {
     return {
-        folder: '/work',
         packageJson,
-        exists: async (path) => files.map((file) => normalize(file)).includes(path),
+        has: async (file) => files.includes(file),
         ...(found === undefined ? {} : { find: async () => found })
     };
 }
@@ -62,24 +61,24 @@ describe('server profiles', () => {
             expect(alongsideKindsForPath(path)).toEqual([]);
         }
         const [[, needs]] = alongsideKindsForPath('config/services.yaml') as [[string, { activation: Activation }]];
-        expect(await activates(needs, factsOf({ files: ['/work/composer.json'] }))).toBe(true);
+        expect(await activates(needs, factsOf({ files: ['composer.json'] }))).toBe(true);
         expect(await activates(needs, factsOf({}))).toBe(false);
     });
 
     it('activates an addition by a config file, a dependency or a package.json field', async () => {
-        expect(await activates(KIND_PROFILES.eslint, factsOf({ files: ['/work/eslint.config.mjs'] }))).toBe(true);
+        expect(await activates(KIND_PROFILES.eslint, factsOf({ files: ['eslint.config.mjs'] }))).toBe(true);
         expect(await activates(KIND_PROFILES.eslint, factsOf({ packageJson: JSON.stringify({ eslintConfig: {} }) }))).toBe(true);
         expect(await activates(KIND_PROFILES.eslint, factsOf({ packageJson: JSON.stringify({ devDependencies: { eslint: '^9' } }) }))).toBe(false);
         expect(await activates(KIND_PROFILES.tailwind, factsOf({ packageJson: JSON.stringify({ devDependencies: { '@tailwindcss/vite': '^4' } }) }))).toBe(
             true
         );
         expect(await activates(KIND_PROFILES.tailwind, factsOf({ packageJson: 'not json' }))).toBe(false);
-        expect(await activates(KIND_PROFILES.typescript, factsOf({ files: ['/work/eslint.config.js'] }))).toBe(false);
+        expect(await activates(KIND_PROFILES.typescript, factsOf({ files: ['eslint.config.js'] }))).toBe(false);
     });
 
     it('runs rust-analyzer beside nothing, in a project with a crate at its root or a few folders down, told every topmost crate', async () => {
         expect(additionKindsForLanguage('rust')).toEqual(['rust']);
-        expect(await activates(KIND_PROFILES.rust, factsOf({ files: ['/work/Cargo.toml'], found: [] }))).toBe(true);
+        expect(await activates(KIND_PROFILES.rust, factsOf({ files: ['Cargo.toml'], found: [] }))).toBe(true);
         expect(await activates(KIND_PROFILES.rust, factsOf({ found: ['/work/apps/bridge/Cargo.toml'] }))).toBe(true);
         expect(await activates(KIND_PROFILES.rust, factsOf({ found: [] }))).toBe(false);
         expect(await activates(KIND_PROFILES.rust, factsOf({}))).toBe(false);

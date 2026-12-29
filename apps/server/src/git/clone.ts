@@ -1,7 +1,9 @@
 import type { GitActionPhase, GitCloneResult } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
+import { orAbsent } from '../disk/fs-error.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
-import { currentGit, gitInside, GitError, streamCommand } from './run.ts';
+import { currentGit, gitInside } from './executor.ts';
+import { GitError, streamCommand } from './run.ts';
 
 /*
  * The remotes a clone may come from: HTTPS, SSH in both spellings and the git protocol. A local path,
@@ -28,14 +30,14 @@ interface CloneOptions {
 }
 
 async function emptyOrAbsent(fs: ProjectFs, path: string): Promise<'absent' | 'empty' | 'taken'> {
-    const found = await fs.lstat(path).catch(() => null);
+    const found = await orAbsent(fs.lstat(path));
     if (found === null) {
         return 'absent';
     }
     if (found.kind !== 'directory') {
         return 'taken';
     }
-    return (await fs.list(path, { depth: 1, hidden: true, limit: 1 })).length === 0 ? 'empty' : 'taken';
+    return (await fs.names(path)).length === 0 ? 'empty' : 'taken';
 }
 
 /* Gone, whatever it is; what was never made is nothing to remove. */
@@ -81,7 +83,6 @@ export async function cloneRepository(options: CloneOptions): Promise<GitCloneRe
     const result = await (options.run ?? streamCommand)('git', ['clone', '--progress', '--', url, fs.path.basename(path)], parent, {
         onLine: (line) => onProgress('fetch', line),
         onSpawn: (kill) => job.hold(kill),
-        group: true,
         ...(env === undefined ? {} : { env })
     });
     const output = `${result.stdout}${result.stderr}`.trim();
@@ -89,7 +90,7 @@ export async function cloneRepository(options: CloneOptions): Promise<GitCloneRe
         if (before === 'absent') {
             await removeTree(fs, path);
         } else {
-            const left = await fs.list(path, { depth: 1, hidden: true }).catch(() => []);
+            const left = await fs.names(path).catch(() => []);
             await Promise.all(left.map((entry) => removeTree(fs, fs.path.join(path, entry.name))));
         }
         const message = job.canceled ? 'The clone was canceled.' : output.split('\n').findLast((line) => line.trim() !== '') || 'git clone failed';

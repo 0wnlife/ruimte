@@ -339,14 +339,12 @@ function sourceNameOf(content: ProjectContent, spec: NodeSpec): string | undefin
 /*
  * Makes the nodes in one write, each placed after the ones before it, with a line from the caller
  * into each. Every node is checked before the lock and again under it before anything is written, so
- * a refusal of one makes none. A caller a person placed in another project of this machine makes its
- * nodes run there too, as `agent_start` does: their path and cwd are judged against that project, and
- * they stand on the caller's canvas bound to it. A call that reaches another project inherits nothing.
+ * a refusal of one makes none.
  */
 async function createNodes(call: ServerActionCall, viewId: string, specs: readonly NodeSpec[], counted: boolean): Promise<ActionOutput<'node.createMany'>> {
     const { actor, context, dryRun } = call;
     const { host, place } = context;
-    const work = workPlaceOf(host.projects, actor.id, place, context.origin === undefined);
+    const work = workPlaceOf(host.projects, place);
     const checked: Checked[] = [];
     for (const [index, spec] of specs.entries()) {
         checked.push(await forNode(counted ? index : null, () => checkNode(spec, call, work)));
@@ -438,7 +436,6 @@ async function createNodes(call: ServerActionCall, viewId: string, specs: readon
         }
         return {
             content: current,
-            ...(work.projectId === place.projectId ? {} : { bindProjects: new Map(owned.map((nodeId) => [nodeId, work.projectId])) }),
             result: { output }
         };
     });

@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test';
 import type { ChatInfo, GitStatus } from '@ruimte/contracts';
-import { currentGit } from '../git/run.ts';
+import { storedPlace } from '../disk/fs-place.ts';
+import { instanceKey } from '../disk/place-key.ts';
+import { currentGit } from '../git/executor.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { ruimteUiSources, type UiSourceHosts } from './ui-sources.ts';
 
@@ -26,14 +29,14 @@ function statusOf(files: GitStatus['files'] = []): GitStatus {
 /* A project inside an environment, with nothing at its path on the machine: every read has to go through its files there. */
 function inside() {
     const fs = new FakeProjectFs({
-        key: 'test/box',
+        place: placeInside({ environment: 'test', instance: 'box' }),
         spawn: (argv) =>
-            argv.join(' ') === 'git rev-parse --show-toplevel'
+            argv[0] === 'git' && argv.slice(-2).join(' ') === 'rev-parse --show-toplevel'
                 ? { code: 0, stdout: new TextEncoder().encode(`${FOLDER}\n`), stderr: '' }
                 : { code: 1, stdout: new Uint8Array(), stderr: 'unknown' }
     }).seed({ [`${FOLDER}/src/a.ts`]: 'a', [`${FOLDER}/README.md`]: 'r', '/etc/passwd': 'x' });
-    const reads: Array<{ cwd: string; on: string }> = [];
-    const diffs: Array<{ root: string; path: string; on: string }> = [];
+    const reads: Array<{ cwd: string; on: string | null }> = [];
+    const diffs: Array<{ root: string; path: string; on: string | null }> = [];
     const hosts: UiSourceHosts = {
         fsOf: (projectId) => {
             expect(projectId).toBe('p');
@@ -44,12 +47,12 @@ function inside() {
         worktreePaths: async () => [],
         worktreeAt: async () => null,
         gitStatus: async (cwd) => {
-            reads.push({ cwd, on: currentGit().fs.key });
+            reads.push({ cwd, on: storedPlace(currentGit().fs.place) });
             return statusOf([{ path: 'src/a.ts', state: 'unstaged', status: 'M' } as GitStatus['files'][number]]);
         },
         gitLog: async () => ({ commits: [], cursor: null }),
         gitDiff: async (root, path) => {
-            diffs.push({ root, path, on: currentGit().fs.key });
+            diffs.push({ root, path, on: storedPlace(currentGit().fs.place) });
             return { diff: 'patch' };
         },
         tasks: () => [],
@@ -69,7 +72,7 @@ test('a chat of a project inside reads its git status there, with git on its fil
     expect(access).toMatchObject({ projectId: 'p', folder: FOLDER, cwd: FOLDER, roots: [FOLDER] });
     await host.sources['git.status']!.authorize(info(), access, { repo: 'src' });
     await host.sources['git.status']!.read(info(), { repo: '.' }, new AbortController().signal, access);
-    expect(reads).toEqual([{ cwd: FOLDER, on: 'test/box' }]);
+    expect(reads).toEqual([{ cwd: FOLDER, on: instanceKey('test', 'box') }]);
     await expect(host.sources['git.status']!.authorize(info(), access, { repo: '/etc' })).rejects.toThrow('outside');
 });
 
@@ -81,7 +84,7 @@ test('a link and a diff inside are placed and read there', async () => {
     expect(await host.link!(info(), access, { type: 'File', path: 'README.md' })).toMatchObject({ state: 'chip', target: { path: `${FOLDER}/README.md` } });
     await expect(host.link!(info(), access, { type: 'File', path: '/etc/passwd' })).rejects.toMatchObject({ reason: 'outside-project' });
     expect(await host.diff!(info(), access, { path: 'src/a.ts' })).toEqual({ patch: 'patch' });
-    expect(diffs).toEqual([{ root: FOLDER, path: 'src/a.ts', on: 'test/box' }]);
+    expect(diffs).toEqual([{ root: FOLDER, path: 'src/a.ts', on: instanceKey('test', 'box') }]);
 });
 
 test('an environment that is not ready refuses with its reason', async () => {

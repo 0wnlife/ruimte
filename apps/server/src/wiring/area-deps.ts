@@ -1,5 +1,6 @@
 import type { SessionFs } from '@adecore/agents/chat';
 import { usageRootsOf } from '@adecore/agents/usage';
+import { onProjectFs } from '../agent-calls/project-place.ts';
 import { readArchiveEntry } from '../archive/archive.ts';
 import { ArtifactImporter } from '../artifacts/artifact-import.ts';
 import { bestEffort } from '../best-effort.ts';
@@ -9,11 +10,12 @@ import { chatForkDeps, forkChat, readForkInfo, readHandoff } from '../chat/fork.
 import { ChatImageFiles } from '../chat/image-files.ts';
 import { chatsLocatedIn, chatsOfViews, chatThreadsOf, ProjectChatSearch } from '../chat/project-search.ts';
 import { storedHiddenChats } from '../chat/stored-hidden-chats.ts';
+import { storedPlace } from '../disk/fs-place.ts';
 import { InsideCopies } from '../fs/inside-copies.ts';
 import { InsideWatcher } from '../fs/inside-watch.ts';
 import { readServedFile } from '../fs/read.ts';
 import { worktreeListsOnce, type WriteBoundary } from '../fs/write.ts';
-import { currentGit } from '../git/run.ts';
+import { currentGit } from '../git/executor.ts';
 import type { ArchiveDeps } from '../handlers/archive.ts';
 import type { AuthDeps } from '../handlers/auth.ts';
 import type { BytesDeps } from '../handlers/bytes.ts';
@@ -36,7 +38,7 @@ import { PrepareTerminal, shellSyntax } from '../sessions/prepare-terminal.ts';
 import { realTimers } from '../timers.ts';
 import { VERSION } from '../version.ts';
 import type { DaemonBundles } from './bundles.ts';
-import { wireInsidePlaces } from './inside-places.ts';
+import { gitPlaceOf, wireInsidePlaces } from './inside-places.ts';
 import type { Later } from './later.ts';
 import { projectSearch } from './project-search.ts';
 import type { DaemonRuntime } from './runtime.ts';
@@ -116,8 +118,8 @@ export function chatDeps(input: AreaInput): ChatDeps {
         titleFor: (id) => store.index.titleFor(id),
         lineage: stores.lineage,
         hiddenAgents: store.hiddenAgents,
-        worktrees: git.worktrees,
-        checkpoints: agents.checkpoints
+        worktrees: git.placed.worktrees,
+        checkpoints: git.placed.checkpoints
     });
 
     return {
@@ -148,22 +150,24 @@ export function chatDeps(input: AreaInput): ChatDeps {
     };
 }
 
-export function chatImageDeps({ projects, agents, machine, environments }: AreaInput): ChatImageDeps {
+export function chatImageDeps({ projects, agents, machine }: Pick<AreaInput, 'projects' | 'agents' | 'machine'>): ChatImageDeps {
     const store = projects.store;
 
     return {
         images: new ChatImageFiles({
             project: async (chatId, clientId) => {
                 const place = store.index.locate(chatId);
-                if (place === null || !(await store.holdsFolder(clientId, place.folder, { refuseScratch: true }))) {
+                if (place === null || !store.holdsProject(clientId, place.projectId, { refuseScratch: true })) {
                     return null;
                 }
                 const project = (await store.known()).find((entry) => entry.projectId === place.projectId);
                 if (project === undefined) {
                     return null;
                 }
-                const inside = environments.environments.locationOf(place.projectId) !== null;
-                return { folder: place.folder, name: project.name, ...(inside ? { inside } : {}) };
+                const named = { folder: place.folder, name: project.name };
+                return store.locationOf(place.projectId) === null
+                    ? { kind: 'machine', ...named }
+                    : { kind: 'environment', ...named, fs: store.fsOf(place.projectId) };
             },
             attachment: (chatId, attachmentId) => agents.chatManager.findAttachment(chatId, attachmentId),
             refusePath: (path) => machine.machineHome.refuse(path)
@@ -175,10 +179,7 @@ export function chatSearchDeps(input: AreaInput): ChatSearchDeps {
     const { projects, agents, providers, sessionFs } = input;
     const store = projects.store;
     const { chats } = agents;
-    const holds = async (clientId: string, projectId: string): Promise<boolean> => {
-        const folder = store.index.folderOf(projectId);
-        return folder !== null && store.holdsFolder(clientId, folder);
-    };
+    const holds = async (clientId: string, projectId: string): Promise<boolean> => store.holdsProject(clientId, projectId);
 
     return {
         project: projectSearch(input, holds),
@@ -190,7 +191,7 @@ export function chatSearchDeps(input: AreaInput): ChatSearchDeps {
         }),
         external: new ExternalChatSessions({
             holds,
-            folderOf: (projectId) => store.index.folderOf(projectId),
+            folderOf: (projectId) => store.machineFolderOf(projectId),
             roots: () => usageRootsOf(providers.accounts),
             ownSessionIds: async (projectId) => {
                 const { chatIds, resumes } = ownSessionSources(
@@ -260,7 +261,7 @@ export function projectDeps({ machine, agents, projects, git }: AreaInput): Proj
                 await bestEffort('chats.create', chats.create({ chatId }));
                 await projects.endSession('chat', chatId);
             },
-            worktreePaths: (folder) => git.checkouts.paths(folder)
+            worktreePaths: (projectId, folder) => onProjectFs(projects.store.fsOf(projectId), () => git.placed.checkouts.paths(folder))
         },
         reachOpenProjects: () => machine.identity.reachOpenProjects
     };
@@ -348,7 +349,7 @@ export function designDeps({ projects }: AreaInput): DesignDeps {
         projectOf: async (clientId, projectId) => {
             const folder = (await store.known()).find((project) => project.projectId === projectId)?.folder;
             // The Chats project too: it keeps no designs, but a chat there may start a design agent.
-            if (folder === undefined || !(await store.holdsFolder(clientId, folder))) {
+            if (folder === undefined || !store.holdsProject(clientId, projectId)) {
                 return null;
             }
             const { views, shared } = await store.place(projectId);
@@ -366,23 +367,24 @@ export function gitDeps({ machine, providers, projects, git, agents, language, e
     const store = projects.store;
 
     return {
-        worktrees: git.worktrees,
-        sets: git.sets,
+        placeOf: gitPlaceOf(environments.environments),
+        worktrees: git.placed.worktrees,
+        sets: git.placed.sets,
         tests: git.tests,
-        merges: git.merges,
+        merges: git.placed.merges,
         origins: language.origins,
-        statuses: git.statuses,
+        statuses: git.placed.statuses,
         providers: providers.providers,
         machineHome: machine.machineHome,
         bundles: git.bundles,
-        checkpoints: git.checkpoints,
-        ignoredCopies: git.ignoredCopies,
+        checkpoints: git.placed.checkpoints,
+        ignoredCopies: git.placed.ignoredCopies,
         ports: git.ports,
-        workingAgents: async (checkouts) => (await git.workingIn(checkouts)).map((nodeId) => ({ nodeId, title: store.index.titleFor(nodeId) ?? '' })),
+        workingAgents: async (checkouts) => (await git.placed.workingIn(checkouts)).map((nodeId) => ({ nodeId, title: store.index.titleFor(nodeId) ?? '' })),
         folderOf: async (projectId) => (await store.known()).find((project) => project.projectId === projectId)?.folder ?? null,
         // A git request runs with git where its project lives, so the place of a path is that of the git in effect.
-        untrusted: (path) => agents.untrusted.inFolder(path, currentGit().fs.key),
-        untrustFolder: (path, branch) => store.peers.untrustFolder(path, branch, currentGit().fs.key),
+        untrusted: (path) => agents.untrusted.inFolder(path, storedPlace(currentGit().fs.place)),
+        untrustFolder: (path, branch) => store.peers.untrustFolder(path, branch, storedPlace(currentGit().fs.place)),
         oneShotPlace: agents.oneShot,
         textModels: agents.textModels,
         inside: wireInsidePlaces(environments.environments, store)

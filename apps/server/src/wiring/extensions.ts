@@ -100,6 +100,7 @@ export function wireExtensions(home: string, later: ExtensionsLater): Extensions
         handlerDeps: () => ({
             viewsOf: (projectId) => index().viewsOf(projectId),
             folderOf: (projectId) => index().folderOf(projectId),
+            machineFolderOf: (projectId) => later.projects().store.machineFolderOf(projectId),
             readSource: async (source, projectId) => (await later.agents().context.answerSource('extension', source, null, null, projectId)).text ?? '',
             providers: later.providers().providers,
             databaseQuery: async (projectId, connection, sql) => {

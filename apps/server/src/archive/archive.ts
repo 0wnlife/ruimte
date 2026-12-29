@@ -4,6 +4,7 @@ import { ARCHIVE_LIST_MAX_ENTRIES, BYTES_READ_MAX_BYTES, type ArchiveEntry, type
 import { ARCHIVE_SCAN_MAX_BYTES, ARCHIVE_SCAN_MAX_ENTRIES, ArchiveError, InflateMeter } from '../disk/archive-limits.ts';
 import type { ArchiveSource } from '../disk/archive-source.ts';
 import { ChunkReader, collect, type RandomAccess } from '../disk/archive-streams.ts';
+import { cacheKey } from '../disk/fs-place.ts';
 import { gunzipChunks, parseGzipHeader, plainChunks } from '../disk/gzip.ts';
 import { languageOf } from '../disk/language-of.ts';
 import { looksLikeSvg, sniffMime } from '../disk/sniff.ts';
@@ -309,7 +310,7 @@ export async function readArchiveEntry(from: string | ArchiveSource, entry: stri
     const archive = await openArchive(from);
     const version = `${archive.mtime}-${archive.size}`;
     // The place keys it too: a path inside an environment can equal one on the machine.
-    const key = JSON.stringify([archive.source.key, archive.path, version, entry]);
+    const key = JSON.stringify([cacheKey(archive.source.place, archive.path), version, entry]);
     let pending = cache.get(key);
     if (pending === undefined) {
         pending = readEntry(archive, entry).then((bytes) => {

@@ -1,7 +1,8 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { describe, expect } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { afterAll, beforeAll, test } from '../testing/machine-test.ts';
 import { parseRefs, withOperationBranches, type Listed } from './refs.ts';
 import { FIELD } from './run.ts';
 

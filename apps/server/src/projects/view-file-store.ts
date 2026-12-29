@@ -27,8 +27,6 @@ interface OpenFile {
 }
 
 interface OpenProjectFiles {
-    // The file system the project lives on, the machine's or an environment's.
-    fs: ProjectFs;
     dir: string;
     privateDir: string;
     watchers: DirectoryWatcher[];
@@ -101,7 +99,7 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
     open(projectId: string, viewId: string, clientId: string | null = null): Promise<TDocument> {
         return this.lockedInPlace(projectId, async () => {
             const state = await this.stateOf(projectId, viewId);
-            const outcome = await this.kind.read(this.pathOf(projectId, viewId), { fs: state.fs });
+            const outcome = await this.kind.read(this.pathOf(projectId, viewId), { fs: this.projects.fsOf(projectId) });
             if (outcome.kind === 'invalid') {
                 throw this.kind.invalid(outcome.message);
             }
@@ -138,7 +136,7 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
             }
             const path = this.pathOf(projectId, viewId);
             // Never over a write the watcher has not reported yet: that one is taken in and the save refused.
-            const onDisk = await this.kind.read(path, { setAside: false, fs: state.fs });
+            const onDisk = await this.kind.read(path, { setAside: false, fs: this.projects.fsOf(projectId) });
             if (onDisk.kind === 'too-new') {
                 throw this.kind.invalid(tooNewMessage(this.kind.noun));
             }
@@ -153,7 +151,7 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
                 throw this.kind.revConflict(`The ${this.kind.noun} changed on disk; it is now at rev ${onDisk.document.rev}`);
             }
             const document = this.kind.documentOf(content, current.rev + 1);
-            const text = await this.kind.write(path, document, state.fs);
+            const text = await this.kind.write(path, document, this.projects.fsOf(projectId));
             state.open.set(viewId, { rev: document.rev, lastText: text });
             this.emit(this.kind.changed(projectId, viewId, document), origin);
             return document.rev;
@@ -164,7 +162,7 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
     copy(projectId: string, from: string, to: string): Promise<void> {
         return this.lockedInPlace(projectId, async () => {
             const state = await this.stateOf(projectId, to);
-            const outcome = await this.kind.read(this.pathOf(projectId, from), { setAside: false, fs: state.fs });
+            const outcome = await this.kind.read(this.pathOf(projectId, from), { setAside: false, fs: this.projects.fsOf(projectId) });
             if (outcome.kind === 'missing') {
                 // Nothing was ever saved for the source, so the copy has nothing to be.
                 return;
@@ -172,7 +170,7 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
             if (outcome.kind !== 'ok') {
                 throw this.unreadable(outcome);
             }
-            const text = await this.kind.write(this.pathOf(projectId, to), this.kind.documentOf(outcome.document, 0), state.fs);
+            const text = await this.kind.write(this.pathOf(projectId, to), this.kind.documentOf(outcome.document, 0), this.projects.fsOf(projectId));
             state.open.set(to, { rev: 0, lastText: text });
         });
     }
@@ -249,7 +247,7 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
         if (!state) {
             return;
         }
-        await this.makeFolders(state);
+        await this.makeFolders(projectId, state);
         if (this.states.get(projectId) !== state) {
             return;
         }
@@ -344,10 +342,8 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
      */
     private async stateOf(projectId: string, viewId: string): Promise<OpenProjectFiles> {
         let path: string;
-        let fs: ProjectFs;
         try {
             path = this.projects.documentPathOf(projectId);
-            fs = this.projects.fsOf(projectId);
         } catch {
             throw this.kind.projectNotFound(`Project ${projectId} is not open`);
         }
@@ -359,7 +355,6 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
             return known;
         }
         const state: OpenProjectFiles = {
-            fs,
             dir: this.kind.dirOf(path),
             privateDir: this.kind.privateDirOf(path),
             watchers: [],
@@ -368,14 +363,15 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
             holders: new Map()
         };
         this.states.set(projectId, state);
-        await this.makeFolders(state);
+        await this.makeFolders(projectId, state);
         this.startWatching(projectId, state);
         return state;
     }
 
-    private async makeFolders(state: OpenProjectFiles): Promise<void> {
-        await makeFolder(state.fs, state.dir);
-        await makeFolder(state.fs, state.privateDir);
+    private async makeFolders(projectId: string, state: OpenProjectFiles): Promise<void> {
+        const fs = this.projects.fsOf(projectId);
+        await makeFolder(fs, state.dir);
+        await makeFolder(fs, state.privateDir);
     }
 
     /* The burst of one view file; a view keeps the same one for as long as the project is open. */
@@ -385,7 +381,7 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
             return known;
         }
         // Under the lock, so a save never reads the file between someone else's write and this reload.
-        const settle = settled(watchSeamsOf(state.fs, this.seams), WATCH_SETTLE_MS, () =>
+        const settle = settled(this.seams, WATCH_SETTLE_MS, () =>
             this.writes
                 .run(() => this.reload(projectId, state, viewId))
                 .catch((e: unknown) => {
@@ -398,7 +394,7 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
 
     /* One watcher per directory: a pull lands in the shared one, a person's own editor in either. */
     private startWatching(projectId: string, state: OpenProjectFiles): void {
-        state.watchers = watchDirectories(watchSeamsOf(state.fs, this.seams), [state.dir, state.privateDir], (filename) => {
+        state.watchers = watchDirectories(watchSeamsOf(this.projects.fsOf(projectId), this.seams), [state.dir, state.privateDir], (filename) => {
             // A platform that reports no name could have touched any file of this project.
             const touched = filename ? [viewIdOfFile(basename(filename))] : [...state.open.keys()];
             for (const viewId of touched) {
@@ -417,7 +413,7 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
         if (!current) {
             return;
         }
-        const outcome = await this.kind.read(this.pathOf(projectId, viewId), { setAside: false, fs: state.fs });
+        const outcome = await this.kind.read(this.pathOf(projectId, viewId), { setAside: false, fs: this.projects.fsOf(projectId) });
         if (outcome.kind === 'invalid' || outcome.kind === 'too-new') {
             const why = outcome.kind === 'invalid' ? outcome.message : tooNewMessage(this.kind.noun);
             console.warn(`An outside edit to the ${this.kind.noun} ${viewId} was ignored: ${why}`);

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, spyOn } from 'bun:test';
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileExists } from '@adecore/utils/fs';
@@ -7,6 +7,7 @@ import { documentPathInFolder } from '../projects/project-files.ts';
 import { usageCounterAt } from '../stats/usage-counter-test-helpers.ts';
 import type { UsageCounter } from '../stats/usage-counter.ts';
 import { installUsageCounter } from '../stats/usage-stats.ts';
+import { afterAll, afterEach, beforeAll, beforeEach, test } from '../testing/machine-test.ts';
 import * as conflicts from './conflict.ts';
 import { GitError } from './run.ts';
 import { forgetBase } from './status.ts';

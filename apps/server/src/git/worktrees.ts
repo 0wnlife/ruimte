@@ -6,17 +6,21 @@ import { KeyedSerializer } from '@adecore/utils/async';
 import type { GitRepo, GitReposResult, UncopiedFile, Worktree, WorktreeWork } from '@ruimte/contracts';
 import { homeFolder } from '@ruimte/service/home';
 import { ClientSinks } from '../client-sinks.ts';
+import { isHidden, orAbsent } from '../disk/fs-error.ts';
+import { storedKey, storedPlace } from '../disk/fs-place.ts';
+import type { PlaceKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
 import type { SessionSink } from '../wire.ts';
 import { trustGitFolder } from './bare-repository.ts';
 import { checkpointIndexFile, folderKey } from './checkpoints.ts';
 import { existingGitPaths } from './conflict.ts';
+import { currentGit, gitInside, gitPaths, gitWithin, gitCacheKey } from './executor.ts';
 import type { NewWorktree } from './ignored-copies.ts';
 import type { PlacedWorktree } from './placed-worktree.ts';
 import { localBranch, parseWorktreeList, withOperationBranches, type Listed } from './refs.ts';
 import { cachedRepos } from './repo-cache.ts';
 import { makeRepoFolder, repoFileExists } from './repo-files.ts';
-import { currentGit, GitError, READ_ONLY_GIT, git, gitInside, gitOrThrow as run, gitPaths, gitWithin, placeKey, runGit, toplevel, verifyRev } from './run.ts';
+import { GitError, READ_ONLY_GIT, git, gitOrThrow as run, runGit, toplevel, verifyRev } from './run.ts';
 import { parsePorcelain, resolveBase } from './status.ts';
 import type { WorktreeAgent, WorktreeAgents } from './worktree-merge.ts';
 import { WorktreeRegister, type WorktreeRecord } from './worktree-register.ts';
@@ -203,10 +207,10 @@ export class Worktrees {
     private readonly checkoutRoot: () => string | null;
     private readonly agents: WorktreeAgents;
     private readonly foreign: ForeignWork | undefined;
-    // Per environment (`ProjectFs.key`), the worktree folder a person chose there; null keeps them beside the repository.
-    private insideRoot: (place: string) => string | null = () => null;
+    // Per environment (`storedPlace`), the worktree folder a person chose there; null keeps them beside the repository.
+    private insideRoot: (environment: PlaceKey) => string | null = () => null;
     // Per environment and repository, where its worktrees go when no person chose a folder there: as decided once for that folder.
-    private besideRoot: (place: string, main: string) => string | null = () => null;
+    private besideRoot: (environment: PlaceKey, main: string) => string | null = () => null;
     private readonly now: () => number;
     private readonly listRepos: (folder: string) => Promise<GitReposResult>;
     readonly sets: WorktreeSetRegister;
@@ -241,12 +245,12 @@ export class Worktrees {
     }
 
     /* Where new checkouts of repositories inside an environment go, read for each one. */
-    rootsInside(rootOf: (place: string) => string | null): void {
+    rootsInside(rootOf: (environment: PlaceKey) => string | null): void {
         this.insideRoot = rootOf;
     }
 
     /* Where the worktrees of a repository inside an environment go when no person chose a folder there (`InsideWorktreeRoots`). */
-    rootsBeside(rootOf: (place: string, main: string) => string | null): void {
+    rootsBeside(rootOf: (environment: PlaceKey, main: string) => string | null): void {
         this.besideRoot = rootOf;
     }
 
@@ -255,16 +259,18 @@ export class Worktrees {
      * one for this repository. `main` is needed only inside, where every repository has its own.
      */
     checkoutFolder(main?: string): string {
-        if (!gitInside()) {
+        const environment = storedPlace(currentGit().fs.place);
+
+        if (environment === null) {
             return this.checkoutRoot() ?? this.root;
         }
         if (main === undefined) {
             throw new GitError('git-failed', 'Inside an environment every repository has a worktree folder of its own.');
         }
-        const place = currentGit().fs.key;
-        const chosen = this.insideRoot(place);
 
-        return chosen === null ? (this.besideRoot(place, main) ?? insideWorktreeFolder(main)) : insideWorktreeFolder(main, chosen);
+        const chosen = this.insideRoot(environment);
+
+        return chosen === null ? (this.besideRoot(environment, main) ?? insideWorktreeFolder(main)) : insideWorktreeFolder(main, chosen);
     }
 
     subscribe(clientId: string, sink: SessionSink): () => void {
@@ -395,9 +401,8 @@ export class Worktrees {
 
     /* The register stays on the machine wherever the repository is; inside an environment it is keyed by that environment too. */
     registerOf(main: string): WorktreeRegister {
-        const place = currentGit().fs.key;
         const folder = gitInside()
-            ? join('inside', `${gitPaths().basename(main)}-${createHash('sha1').update(`${place}\0${main}`).digest('hex').slice(0, 12)}`)
+            ? join('inside', `${gitPaths().basename(main)}-${createHash('sha1').update(storedKey(currentGit().fs.place, main)).digest('hex').slice(0, 12)}`)
             : folderKey(main);
         const known = this.registers.get(folder);
 
@@ -422,14 +427,16 @@ export class Worktrees {
         const listed = await Promise.all(
             rows.map(async (entry): Promise<Worktree> => {
                 const record = records.get(entry.path);
-                const missing = entry.prunable || !(await repoFileExists(entry.path));
+                const standing = entry.prunable ? 'missing' : await standingOf(entry.path);
+                const missing = standing === 'missing';
                 return {
                     path: entry.path,
                     branch: entry.branch ?? '(detached)',
                     ...(record ? recordFields(record) : {}),
                     ...(missing ? { missing: true } : {}),
                     ...(entry.locked ? { locked: true } : {}),
-                    ...(options.inspect ? { work: (await this.inspect(main, entries, entry, record, missing)).work } : {})
+                    // What an environment does not share cannot be counted, and a row without work says so.
+                    ...(options.inspect && standing !== 'hidden' ? { work: (await this.inspect(main, entries, entry, record, missing)).work } : {})
                 };
             })
         );
@@ -578,7 +585,7 @@ export class Worktrees {
 
     /* Tells whoever keeps something about a worktree, or the folder of a set, that it is gone. */
     wasRemoved(path: string): void {
-        const worktree = { place: currentGit().fs.key, path };
+        const worktree = { place: storedPlace(currentGit().fs.place), path };
 
         this.removed.forEach((listener) => listener(worktree));
     }
@@ -885,8 +892,8 @@ export class Worktrees {
         const main = entries[0]?.path;
 
         // A git folder that stands apart from its checkout, which `git clone --separate-git-dir` makes, is its own main path.
-        if (main !== undefined && !gitInside() && !(await repoFileExists(join(main, '.git')))) {
-            await trustGitFolder(main);
+        if (main !== undefined && (await standingOf(gitPaths().join(main, '.git'))) === 'missing') {
+            await trustGitFolder(currentGit().fs, main);
         }
 
         return await withOperationBranches(entries);
@@ -1036,7 +1043,7 @@ export class Worktrees {
 
     /* One at a time per repository of each file system: the same path on the machine and inside an environment are two repositories. */
     private serialize<T>(main: string, work: () => Promise<T>): Promise<T> {
-        return this.locks.run(placeKey(main), work);
+        return this.locks.run(gitCacheKey(main), work);
     }
 
     announce(main: string): void {
@@ -1055,6 +1062,19 @@ interface MakeOptions {
     path?: string;
     /* The port a person typed for it. */
     port?: number;
+}
+
+/* Whether something stands at a path, or `hidden` when that cannot be seen from where git runs. */
+async function standingOf(path: string): Promise<'there' | 'missing' | 'hidden'> {
+    try {
+        return (await orAbsent(currentGit().fs.stat(path))) === null ? 'missing' : 'there';
+    } catch (error) {
+        if (isHidden(error)) {
+            return 'hidden';
+        }
+
+        throw error;
+    }
 }
 
 function folderStays(label: string, path: string, reason = ''): GitError {

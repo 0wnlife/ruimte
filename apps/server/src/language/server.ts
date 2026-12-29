@@ -1,4 +1,4 @@
-import { readFile, realpath } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
 import { basename } from 'node:path';
 import {
     bridgeVueTypeScript,
@@ -39,12 +39,13 @@ import {
     type WorkspaceEdit
 } from '@adecore/lsp';
 import type { LanguageServerId, LanguageServerState } from '@ruimte/contracts';
+import { bestEffort } from '../best-effort.ts';
 import { errorText } from '../error-text.ts';
 import { reportHelperExit } from '../telemetry/reporter.ts';
 import { realTimers, type Timers } from '../timers.ts';
 import type { FileChange } from './file-watch.ts';
 import { LanguageLog } from './log.ts';
-import { findManifests, topmostManifests, type ReadDirectory } from './manifests.ts';
+import { findManifests, topmostManifests } from './manifests.ts';
 import { mergeCodeActions, mergeProviders } from './merge.ts';
 import {
     CARGO_DEPTH,
@@ -60,6 +61,7 @@ import {
     type LaunchContext,
     type ProjectSqlSettings
 } from './profiles.ts';
+import type { ProjectFiles } from './project-files.ts';
 import type { LanguageChild, LanguageExit, LanguageRuntime, SpawnLanguageProcess } from './runtime.ts';
 
 const SHIPPED_COMPONENTS = new Set(Object.values(KIND_PROFILES).flatMap((kind) => kind.components.map((component) => component.name)));
@@ -143,11 +145,10 @@ export interface LanguageServerOptions {
     clock?: Timers;
     /* The time in milliseconds, which only the decision to start a crashed process again reads. */
     now?: () => number;
-    exists(path: string): Promise<boolean>;
-    readText?: (path: string) => Promise<string | null>;
+    /* The files of the project, wherever it lives. */
+    files: Pick<ProjectFiles, 'paths' | 'list' | 'exists' | 'read'>;
+    /* What follows the links of the project's own TypeScript, which is run only on the machine. */
     realPath?: (path: string) => Promise<string>;
-    /* How a folder of the project is listed, for the manifests a kind looks for; the machine's disk by default. */
-    readDirectory?: ReadDirectory;
     /* False for a server Ruimte did not ship, such as the one an environment has inside, whose exit is no fault of Ruimte's to report. */
     reportsExits?: boolean;
     /* False for a project folder made from another machine's work, whose own TypeScript is never run; the pinned one is. */
@@ -437,7 +438,7 @@ export class LanguageServer {
             this.openInComponents(document);
             return;
         }
-        void this.ensureStarted();
+        void bestEffort(`start the ${this.kind} language server`, this.ensureStarted());
     }
 
     async detach(document: SharedDocument): Promise<void> {
@@ -954,26 +955,26 @@ export class LanguageServer {
         this.failure = undefined;
         this.notify();
         this.sidecarFailure = undefined;
-        await this.options.beforeSpawn?.();
-
-        if (generation !== this.generation) {
-            return;
-        }
-
-        // The hold is read after the last await of the start, so one a person set while it read its configuration is what it spawns with.
-        const context: LaunchContext = { ...(await this.launchContext()), buildHeld: this.options.buildHeld?.() === true };
-        const build = this.options.profile.runsBuildCode;
-
-        // A kind that cannot turn building off does not start under the hold, as when it was kept off at open.
-        if (context.buildHeld && build !== undefined && build.off === undefined) {
-            this.phase = 'stopped';
-            this.notify();
-
-            return;
-        }
-
-        this.context = context;
         try {
+            await this.options.beforeSpawn?.();
+
+            if (generation !== this.generation) {
+                return;
+            }
+
+            // The hold is read after the last await of the start, so one a person set while it read its configuration is what it spawns with.
+            const context: LaunchContext = { ...(await this.launchContext()), buildHeld: this.options.buildHeld?.() === true };
+            const build = this.options.profile.runsBuildCode;
+
+            // A kind that cannot turn building off does not start under the hold, as when it was kept off at open.
+            if (context.buildHeld && build !== undefined && build.off === undefined) {
+                this.phase = 'stopped';
+                this.notify();
+
+                return;
+            }
+
+            this.context = context;
             for (const profile of this.options.profile.components.filter((candidate) => candidate.sidecar !== true)) {
                 if (generation !== this.generation) {
                     return;
@@ -1002,7 +1003,7 @@ export class LanguageServer {
                 this.openInComponents(document);
             }
         } catch (error) {
-            // A stop that came while the handshake ran closed the connection under it, which is no crash.
+            // A stop that came while it started, or closed the connection under its handshake, is no crash.
             if (generation === this.generation) {
                 await this.fail(`The ${this.label} language server did not start: ${errorText(error)}`);
             }
@@ -1010,7 +1011,8 @@ export class LanguageServer {
     }
 
     private async launchContext(): Promise<LaunchContext> {
-        const { folder, exists } = this.options;
+        const { folder, files } = this.options;
+        const exists = (path: string): Promise<boolean> => files.exists(path);
         const installDirectory = this.options.installDirectory();
         const ownTypescript = this.options.ownTypescript !== false;
         return {
@@ -1028,12 +1030,12 @@ export class LanguageServer {
                 : ownTypescript
                   ? await resolveNativeTypescript(folder, installDirectory, {
                         exists,
-                        readText: this.options.readText ?? ((path) => readFile(path, 'utf8').catch(() => null)),
+                        readText: (path) => files.read(path),
                         realPath: this.options.realPath ?? realpath
                     })
                   : pinnedNativeTypescript(installDirectory),
             ...(this.options.profile.components.some((component) => component.cargoManifests)
-                ? { cargoManifests: topmostManifests(await findManifests(folder, 'Cargo.toml', CARGO_DEPTH, this.options.readDirectory)) }
+                ? { cargoManifests: topmostManifests(files, await findManifests(files, folder, 'Cargo.toml', CARGO_DEPTH)) }
                 : {})
         };
     }
@@ -1067,14 +1069,14 @@ export class LanguageServer {
         if (this.phase !== 'ready' || this.sidecarFailure !== undefined) {
             return null;
         }
-        const { folder, exists, ownTypescript } = this.options;
+        const { folder, files, ownTypescript } = this.options;
         const installDirectory = this.options.installDirectory();
         const context: LaunchContext = {
             installDirectory,
             typescriptLib:
                 ownTypescript === false
                     ? pinnedTypescriptLib(installDirectory, profile.sdkPackage)
-                    : await resolveTypescriptLib(folder, installDirectory, exists, profile.sdkPackage),
+                    : await resolveTypescriptLib(folder, installDirectory, (path) => files.exists(path), profile.sdkPackage),
             typescriptExecutable: ''
         };
         if (generation !== this.generation) {
@@ -1128,7 +1130,13 @@ export class LanguageServer {
                       cwd: this.options.folder,
                       env: { ...runtime.env, ...env }
                   }
-                : { command: own, args: profile.args(context), cwd: this.options.folder, env }
+                : {
+                      command: own,
+                      args: profile.args(context),
+                      cwd: this.options.folder,
+                      env,
+                      ...(profile.approvedEnv === undefined ? {} : { approvedEnv: profile.approvedEnv })
+                  }
         );
         const rootUri = pathToFileUri(this.options.folder);
         const configuration = configurationOf(profile, context);
@@ -1351,7 +1359,7 @@ export class LanguageServer {
         if (component.profile.sidecar === true) {
             this.dropSidecar(component, message);
         } else if (this.phase === 'ready' && this.readyAt !== null && this.now() - this.readyAt >= STABLE_AFTER_MS) {
-            void this.recover(message);
+            void bestEffort(`start the ${this.kind} language server again`, this.recover(message));
         } else {
             void this.fail(message);
         }
@@ -1362,7 +1370,14 @@ export class LanguageServer {
         this.teardown();
         this.phase = 'stopped';
         this.log.push('host', `${message}; starting it again`);
-        await this.ensureStarted();
+        try {
+            await this.ensureStarted();
+        } finally {
+            // What it runs may be gone with its environment, and then nothing else says that it is down.
+            if (this.phase === 'stopped') {
+                this.notify();
+            }
+        }
     }
 
     private async fail(message: string): Promise<void> {

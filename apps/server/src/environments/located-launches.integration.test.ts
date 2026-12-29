@@ -18,8 +18,9 @@ import { projectOverlays } from '../projects/overlays.ts';
 import { projectLinks } from '../projects/project-file-test-helpers.ts';
 import { ProjectStore } from '../projects/project-store.ts';
 import { approvalPlace, CommandApprovals } from '../sessions/command-approvals.ts';
-import { Environments, type EnvironmentProvider } from './environments.ts';
-import { insideWorktreeRoot, type InsideLocation } from './location.ts';
+import { Environments } from './environments.ts';
+import { insideWorktreeRoot, locationKey, type InsideLocation } from './location.ts';
+import type { EnvironmentProvider } from './provider.ts';
 
 /*
  * Launches and agent files of a project that lives inside an environment, end to end: a provider whose exec prefix
@@ -69,8 +70,14 @@ function placedSessions(): LaunchSessions {
     const listeners = new Set<(sessionId: string, exitCode: number) => void>();
 
     return {
-        create: async ({ sessionId, cwd, exec, env }) => {
-            const placed = await environments.placeTerminal(cwd, sessionId, env, { kind: 'shell-command', command: exec });
+        create: async ({ sessionId, projectId: named, cwd, exec, env }) => {
+            const placed = await environments.placeTerminal({
+                owner: environments.ownerOf(sessionId, named),
+                cwd,
+                sessionId,
+                run: { kind: 'shell-command', command: exec },
+                variables: { base: {}, approved: env }
+            });
 
             if (placed.kind !== 'inside') {
                 throw new Error(`${sessionId} was placed ${placed.kind === 'blocked' ? `nowhere: ${placed.reason}` : 'on the machine'}`);
@@ -123,21 +130,20 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('lau
                     location: { environment: located.location.environment, instance: located.location.instance },
                     folder: located.folder
                 })),
-            projectOfNode: (nodeId) => store.index.locate(nodeId)?.projectId ?? runner?.projectOfSession(nodeId) ?? null,
-            hostCwd: base,
+            projectsHolding: (nodeId) => store.index.projectsPlacing(nodeId),
             machineEnv: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: insideHome, SHELL: '/bin/sh' },
             log: () => undefined
         });
         environments.attach({ environments: () => [provider()], onEnvironmentsChanged: () => () => undefined });
-        store.useFiles(environments);
+        store.useFiles(environments.files);
 
         projectId = (await store.openProject({ folder: webPath, location: { ...ONE, title: 'one' } })).summary.projectId;
         expect(await environments.status(projectId)).toMatchObject({ ready: true });
-        expect(environments.fsFor(projectId).key).toBe('test/box/one');
+        expect(environments.files.fsFor(projectId).place).toMatchObject({ kind: 'environment', id: locationKey(ONE) });
     });
 
     test('make a worktree under the worktree root of the repository, which the guest reaches', async () => {
-        const fs = environments.fsFor(projectId);
+        const fs = environments.files.fsFor(projectId);
         const call = agentCall(new Worktrees(home, NO_WORKTREE_AGENTS));
         const made = await makeWorktrees(call, await worktreeSource(call, webPath, undefined, fs), { folder: webPath, projectId, fs }, [{ fresh: 'agent' }]);
         const worktree = join(insideWorktreeRoot(repoPath), 'agent');
@@ -149,11 +155,11 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('lau
     test('run an approved launch inside, in its folder there, through the placement of its project', async () => {
         const approvals = new CommandApprovals(join(home, 'approvals'));
         await approvals.load();
-        const fs = environments.fsFor(projectId);
+        const fs = environments.files.fsFor(projectId);
         const launches = new LaunchStore({
             projects: {
                 folderOf: (id) => store.index.folderOf(id),
-                placeOf: (id, folder) => ({ fs: environments.fsFor(id), approvals: approvalPlace(folder, ONE) }),
+                placeOf: (id, folder) => ({ fs: environments.files.fsFor(id), approvals: approvalPlace(folder, ONE) }),
                 worktreePaths: async () => []
             },
             approvals,
@@ -164,7 +170,7 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('lau
         runner = new LaunchRunner({
             store: launches,
             sessions: placedSessions(),
-            checkCwd: (folder, cwd, id) => checkCwd(folder, cwd, async () => [], environments.fsFor(id)),
+            checkCwd: (folder, cwd, id) => checkCwd(folder, cwd, async () => [], environments.files.fsFor(id)),
             probe: async () => false
         });
         await launches.save(projectId, 0, [
@@ -182,7 +188,7 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('lau
     });
 
     test('hand a tool a file inside the project, and refuse one outside its folders there', async () => {
-        const fs = environments.fsFor(projectId);
+        const fs = environments.files.fsFor(projectId);
         const files = await AgentFiles.inside(fs, webPath, [join(insideWorktreeRoot(repoPath), 'agent')], []);
         const into = Buffer.alloc(64);
 

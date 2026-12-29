@@ -1,8 +1,10 @@
 import { open, rm } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import { writeAtomic } from '@adecore/utils/fs';
 import { z } from 'zod';
-import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import { pathsOf } from '../disk/paths.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
 import { bytesIn, makeFolder, onMachine, removeFile, writeWhole } from './project-disk.ts';
 import { privateDirOf, privatePathOf, viewFilePathOf } from './project-files.ts';
 
@@ -54,7 +56,7 @@ function fsOf(io: ProjectWriteIO): ProjectFs {
 }
 
 export function pendingWritePathOf(path: string): string {
-    return join(privateDirOf(path), 'pending-save.json');
+    return pathsOf(path).join(privateDirOf(path), 'pending-save.json');
 }
 
 /* A file moved under a save before its first write: nothing was written, so nothing waits on recovery. */
@@ -80,7 +82,7 @@ export async function textAt(path: string, fs: ProjectFs = hostFs): Promise<stri
 export async function writeChangedFiles(files: ReadonlyArray<{ path: string; after: string | null }>, io: ProjectWriteIO): Promise<void> {
     for (const file of files) {
         if (file.after !== null && (await textAt(file.path, fsOf(io))) !== file.after) {
-            await makeFolder(fsOf(io), dirname(file.path));
+            await makeFolder(fsOf(io), fsOf(io).path.dirname(file.path));
             await io.write(file.path, file.after, 0o644, { durable: true });
         }
     }
@@ -129,7 +131,7 @@ async function apply(path: string, pending: PendingWrite, io: ProjectWriteIO): P
     for (const move of pending.moves) {
         const { from, to, target, expected } = await checkMove(path, move, fsOf(io));
         if (!target) {
-            await makeFolder(fsOf(io), dirname(to));
+            await makeFolder(fsOf(io), fsOf(io).path.dirname(to));
             await io.write(to, expected, 0o644, { durable: true });
         }
         const { source } = await checkMove(path, move, fsOf(io));

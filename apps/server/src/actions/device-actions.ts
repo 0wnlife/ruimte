@@ -8,6 +8,7 @@ import { callerFilesOf } from '../agent-calls/project-place.ts';
 import { refuseOtherMachine } from '../canvas/remote-node.ts';
 import type { DeviceActionBody } from '../devices/agent-driver.ts';
 import type { DeviceDriveHost } from '../devices/agent-host.ts';
+import { onMachine } from '../git/executor.ts';
 import type { ServerActionContext } from './context.ts';
 
 const NO_DEVICES = 'This machine has no simulator, emulator or phone right now; the person brings one';
@@ -133,14 +134,14 @@ export async function machineDevice(host: AgentHost, deviceId: string): Promise<
  * system's temporary ones. A device runs on the machine, so a path inside an environment names no file it can take.
  */
 async function devicePath({ host, place }: ServerActionContext, caller: string, path: string): Promise<string> {
-    if (callerFilesOf(host.projects, caller, place).fs.key !== 'machine') {
+    if (callerFilesOf(host.projects, caller, place).fs.place.kind !== 'machine') {
         throw new ToolRefusal(
             'files-inside-environment',
             `${path} is a file inside the environment your project lives in, and Ruimte hands no file from there to a device yet`
         );
     }
 
-    return await checkDevicePath(place.folder, path, (folder) => host.checkouts.paths(folder), driverOf(host).pathFolders(caller));
+    return await checkDevicePath(place.folder, path, (folder) => onMachine(() => host.checkouts.paths(folder)), driverOf(host).pathFolders(caller));
 }
 
 /* What device set asks for, one action per thing it changes, in the order a person would set them. */

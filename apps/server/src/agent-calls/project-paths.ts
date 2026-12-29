@@ -3,7 +3,9 @@ import { join, resolve } from 'node:path';
 import { ToolRefusal } from '@adecore/agents/context';
 import { isWithin } from '@adecore/utils/path';
 import { designNodeChats, isCanvasView, isChatHostView, isDesignView, type ProjectContent } from '@ruimte/contracts';
-import { hostFs, readAll, type FsKind, type ProjectFs } from '../disk/project-fs.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import { isInside } from '../disk/paths.ts';
+import { readAll, type FsKind, type ProjectFs } from '../disk/project-fs.ts';
 import { realOrNull } from '../disk/real-path.ts';
 import { insideWorktreeRootsOf, type WorktreeRootOf } from '../environments/location.ts';
 import type { HiddenAgentStore } from '../projects/hidden-agents.ts';
@@ -42,17 +44,14 @@ const MACHINE_OPS: PathOps = {
 };
 
 function opsOf(fs: ProjectFs): PathOps {
-    if (fs.key === 'machine') {
+    if (fs.place.kind === 'machine') {
         return MACHINE_OPS;
     }
     const paths = fs.path;
     return {
         resolve: (...parts) => paths.resolve(...parts),
         real: (path) => fs.realpath(path).catch(() => null),
-        within: (root, path) => {
-            const rest = paths.relative(root, path);
-            return rest !== '..' && !rest.startsWith(`..${paths.sep}`) && !paths.isAbsolute(rest);
-        },
+        within: (root, path) => isInside(paths, root, path),
         kind: (path) =>
             fs.stat(path).then(
                 (info) => info.kind,
@@ -104,7 +103,7 @@ async function checkInsideProject(
     const ops = opsOf(fs);
     const resolved = ops.resolve(folder, path);
     const real = await ops.real(resolved);
-    if (real === null && fs.key !== 'machine' && !lexicallyHeld(ops, resolved, [folder, ...(await worktreePaths(folder)), ...also])) {
+    if (real === null && fs.place.kind !== 'machine' && !lexicallyHeld(ops, resolved, [folder, ...(await worktreePaths(folder)), ...also])) {
         // An environment's files reach only the project's own folders, so a path outside them is outside, whether it is there or not.
         throw new ToolRefusal(rule.outsideCode, `${resolved} is outside ${folder} and the worktrees of its repository`);
     }
@@ -259,7 +258,7 @@ export async function checkDevicePath(
     also: readonly string[] = [],
     fs: ProjectFs = hostFs
 ): Promise<string> {
-    if (fs.key !== 'machine') {
+    if (fs.place.kind !== 'machine') {
         // Inside an environment only the project's folders count, `also` naming folders of the machine; the copy out refuses a link in a bundle.
         return (await checkInsideProject(folder, DEVICE_PATH_RULE, path, worktreePaths, [], fs)).real;
     }

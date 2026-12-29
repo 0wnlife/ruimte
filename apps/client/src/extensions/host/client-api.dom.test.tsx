@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { ThemeScope } from '@adecore/ui';
-import { BYTES_CHUNK_MAX, EXTENSION_FILE_MAX_BYTES, type ExtensionManifest } from '@ruimte/contracts';
+import { BYTES_CHUNK_MAX, EXTENSION_FILE_MAX_BYTES, REQUEST_SCHEMAS, type ExtensionManifest, type RequestType } from '@ruimte/contracts';
 import type { PrintDocumentRequest, PrintDocumentResult, RenderDocumentRequest, RenderDocumentResult } from '@ruimte/desktop-bridge';
 import { act, createElement, type ComponentType } from 'react';
 import { base64Of } from '@/base64';
@@ -458,6 +458,79 @@ describe('the client API', () => {
         useHostDialog.getState().request?.answer(null);
 
         expect(await removing).toMatchObject({ ok: false, error: { code: 'refused' } });
+    });
+
+    /* A project in front in an environment of the extension, on a machine that answers what `answered` allows. */
+    function inEnvironment() {
+        const machine = new FakeMachine();
+        const { extension, api } = loaded({ 'environments.provide': 'Runs projects in a box' });
+        const status = { projectId: PROJECT.projectId, environment: 'acme.probe/box', state: 'running' as const, ready: true };
+
+        machine.answer('environment.status', () => status);
+        machine.answer('environment.list', () => ({ environments: [], fitting: [] }));
+        machine.answer('environment.manage', () => status);
+        machine.answer('environment.install', () => status);
+        disconnect = connectFakeMachine(machine);
+        useProject.setState({ current: PROJECT });
+
+        return { machine, extension, api };
+    }
+
+    test.each(['rebuild', 'remove'] as const)('asks a person before an extension may %s an environment, and sends nothing on a no', async (action) => {
+        const { machine, api } = inEnvironment();
+        const refused = api.environments.control(action);
+
+        await until(() => useHostDialog.getState().request !== null);
+
+        const request = useHostDialog.getState().request;
+
+        expect(request?.title).toBe(`${action === 'rebuild' ? 'Rebuild' : 'Remove'} acme.probe/box?`);
+        expect(request?.body).toStartWith(`Probe asks to ${action} it. The terminals and agents running inside end`);
+        expect(request?.danger).toBe(true);
+
+        request?.answer(null);
+
+        expect(await refused).toMatchObject({ ok: false, error: { code: 'refused' } });
+        expect(machine.requests('environment.manage')).toEqual([]);
+
+        const allowed = api.environments.control(action);
+
+        await until(() => useHostDialog.getState().request !== null);
+        useHostDialog.getState().request?.answer('');
+
+        expect(await allowed).toMatchObject({ ok: true });
+        expect(machine.requests('environment.manage')).toEqual([{ projectId: PROJECT.projectId, environment: 'acme.probe/box', action }]);
+    });
+
+    test('removes no environment for an extension that was turned off while its question stood', async () => {
+        const { machine, api } = inEnvironment();
+        const removing = api.environments.control('remove');
+
+        await until(() => useHostDialog.getState().request !== null);
+        forgetExtension('acme.probe');
+        useHostDialog.getState().request?.answer('');
+
+        expect(await removing).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+        expect(machine.requests('environment.manage')).toEqual([]);
+    });
+
+    test('installs nothing for an extension that was turned off while the machine said where the project runs', async () => {
+        const { machine, api } = inEnvironment();
+        const installing = api.environments.install('claude');
+
+        forgetExtension('acme.probe');
+
+        expect(await installing).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+        expect(machine.requests('environment.install')).toEqual([]);
+    });
+
+    test('never asks a machine from before installs to install a CLI', async () => {
+        const { machine, api } = inEnvironment();
+
+        machine.answersOnly((Object.keys(REQUEST_SCHEMAS) as RequestType[]).filter((type) => type !== 'environment.install'));
+
+        expect(await api.environments.install('claude')).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+        expect(machine.requests('environment.install')).toEqual([]);
     });
 
     test('answers not-found for nodes that are not on the canvas in front, asks nothing and leaves the selection', async () => {

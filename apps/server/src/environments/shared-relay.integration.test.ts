@@ -3,8 +3,9 @@ import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { connect, createServer, type Server, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Environments, type EnvironmentProvider } from './environments.ts';
+import { Environments } from './environments.ts';
 import type { InsideLocation } from './location.ts';
+import type { EnvironmentProvider } from './provider.ts';
 
 /*
  * A folder bound to an environment and a project living in an instance of it, both reaching the same network through
@@ -74,7 +75,7 @@ describe.skipIf(process.platform !== 'linux' || (Bun.which('node') === null && B
             connect: () => connect(machinePort, '127.0.0.1'),
             folderOf: (projectId) => (projectId === 'bound' ? folder : projectId === 'inside' ? insidePath : null),
             located: () => [{ projectId: 'inside', location: BOX, folder: insidePath }],
-            hostCwd: base,
+            projectsHolding: () => [],
             machineEnv: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: insideHome, SHELL: '/bin/sh' },
             log: () => undefined
         });

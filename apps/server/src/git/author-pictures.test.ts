@@ -1,8 +1,10 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect } from 'bun:test';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
+import { test } from '../testing/machine-test.ts';
 import { AuthorPictures, githubSlugOf, readAuthors } from './author-pictures.ts';
+import { gitExecutorOn, onGit } from './executor.ts';
 import type { GhRunner } from './github.ts';
-import { gitExecutorOn, onGit } from './run.ts';
 
 function fake(answer: { code?: number; stdout?: string; stderr?: string }): { run: GhRunner; calls: string[][] } {
     const calls: string[][] = [];
@@ -78,7 +80,7 @@ describe('the authors of a checkout inside an environment', () => {
     const inside = (origin: string | null) =>
         gitExecutorOn(
             new FakeProjectFs({
-                key: 'dev/box',
+                place: placeInside({ environment: 'dev', instance: 'box' }),
                 spawn: () =>
                     origin === null
                         ? { code: 2, stdout: new Uint8Array(), stderr: '' }

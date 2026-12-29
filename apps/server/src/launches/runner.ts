@@ -3,6 +3,7 @@ import { KeyedSerializer } from '@adecore/utils/async';
 import type { LaunchConfigKind, LaunchStartResult, LaunchState, LaunchStatus } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
+import type { PlaceKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
 import type { PlacedWorktree } from '../git/placed-worktree.ts';
 import type { WorktreePlace } from '../git/worktree-place.ts';
@@ -22,7 +23,7 @@ export const STOP_WAIT_MS = 10_000;
 
 /* The sessions a launch runs in: `SessionManager`, with the signals a stop needs. */
 export interface LaunchSessions {
-    create(options: { sessionId: string; cwd: string; exec: string; env: Record<string, string> }): Promise<void>;
+    create(options: { sessionId: string; projectId: string; cwd: string; exec: string; env: Record<string, string> }): Promise<void>;
     /* Ctrl+C, typed into the terminal, so it reaches whatever holds its foreground. */
     interrupt(sessionId: string): void;
     signal(sessionId: string, signal: 'SIGTERM' | 'SIGKILL'): Promise<void>;
@@ -67,12 +68,12 @@ export interface LaunchStartOptions {
 
 /* Where the launches of a project run: the disk its worktrees are on, and the network its services listen on. */
 export interface LaunchPlace {
-    /* The `key` of the file system the project lives on. */
-    place: string;
+    /* The instance of an environment the project lives in; null for the machine. */
+    place: PlaceKey | null;
     network: string;
 }
 
-const ON_MACHINE: LaunchPlace = { place: 'machine', network: 'machine' };
+const ON_MACHINE: LaunchPlace = { place: null, network: 'machine' };
 
 interface Run {
     projectId: string;
@@ -362,11 +363,6 @@ export class LaunchRunner {
         for (const projectId of projectIds.filter((candidate) => this.waitingForEnvironment.has(candidate))) {
             await this.opened(projectId);
         }
-    }
-
-    /* The project a launch's session belongs to while it runs, so it is placed where that project lives. */
-    projectOfSession(sessionId: string): string | null {
-        return this.runs.get(sessionId)?.projectId ?? null;
     }
 
     /* How many launches of a project run now, for the confirmation before closing it. */
@@ -685,7 +681,7 @@ export class LaunchRunner {
         // In the map before the shell exists, since a command that is not found exits at once.
         this.runs.set(sessionId, run);
         try {
-            await this.sessions.create({ sessionId, cwd: resolved.cwd, exec: resolved.command, env });
+            await this.sessions.create({ sessionId, projectId: resolved.projectId, cwd: resolved.cwd, exec: resolved.command, env });
         } catch (e) {
             this.runs.delete(sessionId);
             markExited();
@@ -705,12 +701,21 @@ export class LaunchRunner {
         return run;
     }
 
+    /* A probe that cannot ask, since the environment of the run stopped, is asked again like one nothing answered. */
+    private async answers(run: Run): Promise<boolean> {
+        try {
+            return await this.probe(run.host ?? 'localhost', run.port!, run.projectId);
+        } catch {
+            return false;
+        }
+    }
+
     private async probeRun(run: Run): Promise<void> {
         run.cancelProbe = null;
         if (run.state !== 'starting' || this.runs.get(run.sessionId) !== run) {
             return;
         }
-        const open = await this.probe(run.host ?? 'localhost', run.port!, run.projectId).catch(() => false);
+        const open = await this.answers(run);
         if (run.state !== 'starting' || this.runs.get(run.sessionId) !== run) {
             return;
         }

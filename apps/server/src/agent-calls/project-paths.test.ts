@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProjectContent } from '@ruimte/contracts';
+import { hostFs } from '../disk/host-fs.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import type { AgentHost } from './host.ts';
 import { checkCwd, checkInsideFile, checkPath, checkDevicePath, readPromptFile, readResultFile, startCwdGuard, storedCwd } from './project-paths.ts';
@@ -132,7 +134,7 @@ describe('startCwdGuard', () => {
 });
 
 describe('the paths of a project inside an environment', () => {
-    const inside = new FakeProjectFs({ key: 'test/box/one' }).seed({
+    const inside = new FakeProjectFs({ place: placeInside({ environment: 'test/box', instance: 'one' }) }).seed({
         '/workspaces/app/src/main.ts': 'main',
         '/workspaces/app/prompt.md': 'do the work',
         '/workspaces/worktree/app/feature/result.md': 'done',
@@ -159,17 +161,12 @@ describe('the paths of a project inside an environment', () => {
         await expect(checkPath('/workspaces/app', 'src', inside)).rejects.toMatchObject({ code: 'bad-path' });
     });
 
-    test("are a placed caller's own files in the project it was placed in", () => {
-        const projects = {
-            fsOf: (projectId: string) => (projectId === 'inside' ? inside : projectFsOf({}, projectId)),
-            placementOf: (nodeId: string) =>
-                nodeId === 'placed' ? { projectId: 'inside', folder: '/workspaces/app' } : nodeId === 'gone' ? { projectId: 'gone', folder: null } : null
-        };
-        const canvas = { projectId: 'canvas', folder: '/home/me/canvas' };
+    test("are read from the caller's own project, inside or on the machine", () => {
+        const projects = { fsOf: (projectId: string) => (projectId === 'inside' ? inside : projectFsOf({}, projectId)) };
+        const there = { projectId: 'inside', folder: '/workspaces/app' };
+        const here = { projectId: 'here', folder: '/home/me/app' };
 
-        expect(callerFilesOf(projects, 'placed', canvas)).toMatchObject({ projectId: 'inside', folder: '/workspaces/app', fs: inside });
-        expect(callerFilesOf(projects, 'own', canvas)).toMatchObject({ projectId: 'canvas', folder: '/home/me/canvas' });
-        expect(callerFilesOf(projects, 'own', canvas).fs.key).toBe('machine');
-        expect(() => callerFilesOf(projects, 'gone', canvas)).toThrow('no longer knows');
+        expect(callerFilesOf(projects, 'agent', there)).toEqual({ ...there, fs: inside });
+        expect(callerFilesOf(projects, 'agent', here).fs).toBe(hostFs);
     });
 });

@@ -172,7 +172,7 @@ export interface CanvasState extends CameraSlice {
     /* Changes what a node carries (its page, its folder) without touching its placement. */
     updateNode(
         id: string,
-        patch: Partial<Pick<CanvasNode, 'url' | 'cwd' | 'command' | 'resume' | 'body' | 'provider' | 'artifact' | 'chats' | 'runsIn'>>,
+        patch: Partial<Pick<CanvasNode, 'url' | 'cwd' | 'command' | 'resume' | 'body' | 'provider' | 'artifact' | 'chats'>>,
         undoable?: boolean
     ): void;
     duplicateNode(id: string): void;

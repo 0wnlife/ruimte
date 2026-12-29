@@ -28,11 +28,12 @@ import {
     type RuntimeMode
 } from '@ruimte/contracts';
 import { PUBLISHED_INLINE_NOTE } from '../context/context-note.ts';
+import { isInside, pathsOf } from '../disk/paths.ts';
 import { errorText } from '../error-text.ts';
 import type { OutboxWork, RoutineRunEntry } from '../outbox/outbox.ts';
 import { freshId } from '../projects/ids.ts';
 import type { RoutineAuthorStore, RoutineRunStore } from './routine-runs.ts';
-import { RoutineError, routinePathsOf, type RoutinesDocument, type RoutineStore, type StoredRoutine } from './routine-store.ts';
+import { RoutineError, type RoutinesDocument, type RoutineStore, type StoredRoutine } from './routine-store.ts';
 
 /* A run that comes this much after its time made up for a time the machine slept or was off through. */
 const CATCH_UP_AFTER_MS = 5 * 60_000;
@@ -664,10 +665,9 @@ export class Routines {
                 return await this.beginAgent(project.projectId, folder, stored, routine, base);
             }
             if (routine.kind === 'command') {
-                const paths = routinePathsOf(folder);
+                const paths = pathsOf(folder);
                 const cwd = paths.resolve(folder, routine.cwd ?? '.');
-                const below = paths.relative(folder, cwd);
-                if (paths.isAbsolute(routine.cwd ?? '.') || below === '..' || below.startsWith(`..${paths.sep}`) || paths.isAbsolute(below)) {
+                if (paths.isAbsolute(routine.cwd ?? '.') || !isInside(paths, folder, cwd)) {
                     throw new RoutineError('routines-invalid', 'The folder of this command is outside the project');
                 }
                 return await this.beginCommand(base, routine.title, routine.outputKey, () =>
