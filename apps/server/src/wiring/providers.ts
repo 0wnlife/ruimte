@@ -6,6 +6,7 @@ import { bestEffort } from '../best-effort.ts';
 import type { ServerConfig } from '../config.ts';
 import { AcpRegistry } from '../providers/acp-registry.ts';
 import type { AnthropicClaudeApiService } from '../providers/anthropic-claude-api-service.ts';
+import type { ChatPlaces } from '../providers/chat-places.ts';
 import { CliVersions, type OwnInstall } from '../providers/cli-versions.ts';
 import { ModelCatalogFeed } from '../providers/model-catalogs.ts';
 import type { NanoGptService } from '../providers/nanogpt-service.ts';
@@ -15,6 +16,11 @@ import { ProviderRegistry } from '../providers/registry.ts';
 import { refreshOnSignIn } from '../providers/sign-in-watch.ts';
 import { modelFeedKinds } from '../providers/table.ts';
 import type { DaemonSeams } from './seams.ts';
+
+/* The name each agent CLI Ruimte drives is started by. */
+export const CLI_EXECUTABLES = { claude: 'claude', codex: 'codex', antigravity: 'agy', grok: 'grok', copilot: 'copilot' } as const satisfies Partial<
+    Record<AgentKind, string>
+>;
 
 /* The agent CLIs of this machine, their accounts and what a person allowed in their settings. */
 export interface ProvidersBundle {
@@ -42,10 +48,12 @@ export async function wireProviders(
     config: ServerConfig,
     alongside: () => Promise<void>,
     fetched: () => void,
-    seams: Pick<DaemonSeams, 'providers' | 'accounts'>
+    seams: Pick<DaemonSeams, 'providers' | 'accounts'>,
+    places: ChatPlaces
 ): Promise<ProvidersBundle> {
     const providers = new ProviderRegistry({
         home: config.home,
+        places,
         ...(seams.providers.codexHelp === null ? {} : { commands: { codexHelp: seams.providers.codexHelp } }),
         ...(seams.providers.detect === null ? {} : { detect: seams.providers.detect }),
         onList: () => {
@@ -99,7 +107,7 @@ export async function wireProviders(
     // At the start, so a list the vendor changed while the machine was off is in the first picker.
     void refreshModels();
     const registry = new AcpRegistry({ home: config.home });
-    const registryAgents = new RegistryAgents({ home: config.home, registry, providers });
+    const registryAgents = new RegistryAgents({ home: config.home, registry, providers, places });
     registryAgents.load();
     const ownInstall = (kind: AgentKind): OwnInstall | null => {
         const agent = registryAgents.installed().find((candidate) => candidate.kind === kind);
@@ -119,7 +127,7 @@ export async function wireProviders(
         };
     };
     const versions = new CliVersions({
-        executables: { claude: 'claude', codex: 'codex', antigravity: 'agy', grok: 'grok', copilot: 'copilot' },
+        executables: CLI_EXECUTABLES,
         own: ownInstall,
         ownKinds: () => registryAgents.installed().map((agent) => agent.kind),
         providers

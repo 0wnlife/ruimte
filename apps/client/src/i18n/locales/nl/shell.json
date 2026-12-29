@@ -1001,6 +1001,10 @@
             "chatTextLarger": "Grotere chattekst",
             "chatTextSmaller": "Kleinere chattekst",
             "chatTextReset": "Standaard chattekstgrootte",
+            "environmentChoose": "Omgeving: kiezen…",
+            "environmentStart": "Omgeving: starten",
+            "environmentStop": "Omgeving: stoppen",
+            "environmentRestart": "Omgeving: herstarten",
             "captureRecord": "Screenshot of opname van Ruimte maken",
             "captureScreenshot": "Screenshot van Ruimte maken",
             "captureStop": "Opname stoppen"
@@ -1406,6 +1410,10 @@
         "chatTextLarger": "Grotere chattekst",
         "chatTextSmaller": "Kleinere chattekst",
         "chatTextReset": "Standaard chattekstgrootte",
+        "environmentChoose": "Omgeving kiezen…",
+        "environmentStart": "Omgeving starten",
+        "environmentStop": "Omgeving stoppen",
+        "environmentRestart": "Omgeving herstarten",
         "captureRecord": "Screenshot of opname…",
         "captureScreenshot": "Screenshot maken…",
         "captureStop": "Opname stoppen"
@@ -1605,6 +1613,26 @@
             "body_other": "{{extension}} vraagt om ze te verwijderen."
         },
         "stopRun": "{{title}} stoppen"
+    },
+    "environment": {
+        "title": "Omgeving",
+        "description": "Waar nieuwe terminals en agents van dit project draaien. Wat al draait, blijft waar het is.",
+        "use": "Gebruiken",
+        "using": "Wisselen…",
+        "loading": "Omgevingen zoeken…",
+        "listFailed": "De machine kon de omgevingen niet tonen.",
+        "onMachine": "Op deze machine draaien",
+        "onMachineDescription": "Terminals en agents starten op de machine zelf.",
+        "leaving": "Ook git draait dan weer op deze machine, met de instellingen en hooks die nu in de map staan. Controleer ze als iets in de omgeving ze kan hebben aangepast.",
+        "fits": "Past bij dit project. {{description}}",
+        "bindFailed": "De omgeving kon niet gekozen worden.",
+        "unsupported": "Deze machine heeft geen omgevingen.",
+        "failed": "De omgeving is mislukt",
+        "controlFailed": {
+            "start": "De omgeving kon niet starten",
+            "stop": "De omgeving kon niet stoppen",
+            "restart": "De omgeving kon niet herstarten"
+        }
     },
     "capture": {
         "rail": {

@@ -8,6 +8,7 @@ import { isWithin } from '@adecore/utils/path';
 import type { ChatInfo } from '@ruimte/contracts';
 import { checkCwd } from '../agent-calls/project-paths.ts';
 import type { DatabasePlace } from '../database/agent-databases.ts';
+import { nullUnlessInside, RunsInsideError } from '../disk/machine-start.ts';
 import { locateFile } from '../fs/locate.ts';
 import { cachedRepos } from '../git/repo-cache.ts';
 import { git, toplevel, GitError } from '../git/run.ts';
@@ -17,8 +18,8 @@ import type { UiSourceHosts } from './ui-sources.ts';
 async function repositoryOf(directory: string): Promise<string | null> {
     try {
         return await realpath(await toplevel(directory));
-    } catch {
-        return null;
+    } catch (e) {
+        return nullUnlessInside(e);
     }
 }
 
@@ -53,7 +54,7 @@ export async function readUiProjectDiff(host: UiSourceHosts, info: ChatInfo, inp
         return { patch: change.diff };
     } catch (error) {
         // A revision that is no commit, or a path git places outside the checkout.
-        if (error instanceof GitError) {
+        if (error instanceof GitError || error instanceof RunsInsideError) {
             throw new ChatUiRefusal('target-unavailable', error.message);
         }
 

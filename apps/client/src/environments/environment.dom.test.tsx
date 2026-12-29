@@ -1,0 +1,179 @@
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import type { EnvironmentStatus, RequestType } from '@ruimte/contracts';
+import { REQUEST_SCHEMAS } from '@ruimte/contracts';
+import { act } from 'react';
+import { environmentDialog } from '@/environments/dialogs';
+import { useEnvironments } from '@/environments/state';
+import { useToasts } from '@/state/toasts';
+import { useUi } from '@/state/ui';
+import { clickOn, mount, until, type Mounted } from '../../testing/dom';
+import { buttonWithText } from '../../testing/dom-helpers';
+import { FakeMachine } from '../../testing/fake-machine';
+import { openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
+
+const PROJECT = 'project-atlas';
+const CANVAS = { kind: 'canvas' as const, id: 'main', name: 'Main', nodes: [], edges: [], texts: [], layouts: [] };
+
+let machine: FakeMachine;
+let workspace: FakeWorkspace;
+let page: Mounted;
+let status: EnvironmentStatus;
+
+function field(): HTMLInputElement | null {
+    return document.querySelector('input[role="combobox"]');
+}
+
+function labels(): string[] {
+    return [...document.querySelectorAll<HTMLElement>('[role="option"]')].map((row) => row.textContent ?? '');
+}
+
+function option(text: string): HTMLElement | null {
+    return [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((row) => row.textContent?.startsWith(text) === true) ?? null;
+}
+
+function radios(): HTMLElement[] {
+    return [...document.querySelectorAll<HTMLElement>('[role="radio"]')];
+}
+
+async function type(text: string): Promise<void> {
+    await act(async () => {
+        const input = field()!;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+        input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+    });
+}
+
+/* The palette searched for the environment's rows, as a person types it. */
+async function searchPalette(): Promise<void> {
+    await act(async () => useUi.getState().setPaletteOpen(true));
+    await until(() => field() !== null);
+    await type('Environment');
+}
+
+async function closePalette(): Promise<void> {
+    await act(async () => useUi.getState().setPaletteOpen(false));
+}
+
+async function open(): Promise<void> {
+    workspace = await openFakeWorkspace(machine, { views: [CANVAS] }, { activeViewId: CANVAS.id, views: {} });
+    page = mount();
+    await page.renderApp();
+}
+
+beforeEach(() => {
+    localStorage.clear();
+    machine = new FakeMachine();
+    status = { projectId: PROJECT, environment: null, state: 'stopped', ready: false };
+    machine.answer('environment.status', () => status);
+    machine.answer('environment.list', () => ({
+        environments: [
+            { id: 'docker/container', title: 'Docker container', description: 'A container from an image.' },
+            { id: 'devcontainer/main', title: 'Devcontainer', description: 'The devcontainer of the project.' }
+        ],
+        fitting: ['devcontainer/main']
+    }));
+    machine.answer('environment.bind', ({ environment }) => {
+        status = { projectId: PROJECT, environment, state: 'stopped', ready: false };
+        return status;
+    });
+    machine.answer('environment.control', ({ action }) => {
+        status = { ...status, state: action === 'stop' ? 'stopping' : 'starting' };
+        return status;
+    });
+});
+
+afterEach(async () => {
+    await closePalette();
+    // A dialog's state outlives the page, so one a test left open would stand over the next file's window.
+    await act(async () => environmentDialog.set(false));
+    await act(async () => useToasts.setState({ toasts: [] }));
+    await page.unmount();
+    workspace.close();
+});
+
+test('a project on the machine chooses an environment, the fitting one first, and may then start it', async () => {
+    await open();
+    await until(() => machine.requests('environment.status').length > 0);
+    await searchPalette();
+    await until(() => labels().some((label) => label.startsWith('Environment: Choose…')));
+    // Not bound yet, so there is nothing to start.
+    expect(labels().some((label) => label.startsWith('Environment: Start'))).toBe(false);
+
+    await clickOn(option('Environment: Choose…'));
+    await until(() => radios().length === 3);
+    expect(radios().map((radio) => radio.textContent)).toEqual([
+        'DevcontainerFits this project. The devcontainer of the project.',
+        'Docker containerA container from an image.',
+        'Run on this machineTerminals and agents start on the machine itself.'
+    ]);
+    expect(buttonWithText('Use')?.disabled).toBe(true);
+
+    await clickOn(radios()[0]!);
+    await until(() => buttonWithText('Use')?.disabled === false);
+    await clickOn(buttonWithText('Use'));
+    await until(() => machine.requests('environment.bind').length === 1);
+    expect(machine.requests('environment.bind')[0]).toEqual({ projectId: PROJECT, environment: 'devcontainer/main' });
+    await until(() => radios().length === 0);
+
+    await searchPalette();
+    await until(() => labels().some((label) => label.startsWith('Environment: Start')));
+    expect(labels().some((label) => label.startsWith('Environment: Stop'))).toBe(false);
+    await clickOn(option('Environment: Start'));
+    await until(() => machine.requests('environment.control').length === 1);
+    expect(machine.requests('environment.control')[0]).toEqual({ projectId: PROJECT, action: 'start' });
+});
+
+test('going back to the machine warns that git runs there again with the settings in the folder', async () => {
+    status = { projectId: PROJECT, environment: 'docker/container', state: 'stopped', ready: false };
+    await open();
+    await until(() => machine.requests('environment.status').length > 0);
+    await act(async () => environmentDialog.set(true));
+    await until(() => radios().length === 3);
+    expect(document.body.textContent).not.toContain('Git runs on this machine again');
+
+    await clickOn(radios()[2]!);
+    await until(() => document.body.textContent?.includes('Git runs on this machine again') === true);
+    await clickOn(buttonWithText('Use'));
+    await until(() => machine.requests('environment.bind').length === 1);
+    expect(machine.requests('environment.bind')[0]).toEqual({ projectId: PROJECT, environment: null });
+});
+
+test('an environment that fails says why', async () => {
+    status = { projectId: PROJECT, environment: 'docker/container', state: 'starting', ready: false };
+    await open();
+    await until(() => machine.requests('environment.status').length > 0);
+    await act(async () =>
+        machine.emit('environment.changed', {
+            projectId: PROJECT,
+            environment: 'docker/container',
+            state: 'failed',
+            ready: false,
+            detail: 'The image would not build.'
+        })
+    );
+    await until(() => useToasts.getState().toasts.length > 0);
+    expect(useToasts.getState().toasts.map((toast) => [toast.title, toast.description])).toContainEqual([
+        'The environment failed',
+        'The image would not build.'
+    ]);
+});
+
+test('a machine without environments is never asked and offers none', async () => {
+    machine.answersOnly((Object.keys(REQUEST_SCHEMAS) as RequestType[]).filter((type) => !type.startsWith('environment.')));
+    await open();
+    // Every row the palette offers, before any word narrows them.
+    await act(async () => useUi.getState().setPaletteOpen(true));
+    await until(() => labels().length > 0);
+    expect(labels().some((label) => label.startsWith('Environment:'))).toBe(false);
+    expect(machine.sent.filter((request) => request.type.startsWith('environment.'))).toEqual([]);
+});
+
+test('what a machine said of its environments goes with the machine', async () => {
+    status = { projectId: PROJECT, environment: 'docker/container', state: 'running', ready: true };
+    await open();
+    await until(() => Object.keys(useEnvironments.getState().statuses).length === 1);
+
+    await act(async () => workspace.close());
+
+    expect(useEnvironments.getState().statuses).toEqual({});
+});

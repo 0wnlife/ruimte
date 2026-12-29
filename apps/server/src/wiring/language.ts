@@ -1,9 +1,11 @@
 import { join } from 'node:path';
 import type { AgentLineageStore } from '@adecore/agents/coordination';
+import { bestEffort } from '../best-effort.ts';
 import type { SqlAnalysis } from '../database/sql-analysis.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import type { SharedWatch } from '../disk/shared-watch.ts';
 import { EditorAssistModel } from '../editor-assist/model.ts';
+import type { Environments } from '../environments/environments.ts';
 import { LanguageHost } from '../language/host.ts';
 import { NativePolicy, phpLanguageServerCheckout, sqlLanguageServerCheckout } from '../language/native.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
@@ -36,6 +38,7 @@ interface LanguageInput {
     lineage: Pick<AgentLineageStore, 'madeBy'>;
     seams: Pick<DaemonSeams, 'clock' | 'language' | 'git'>;
     git: Pick<GitBundle, 'worktrees' | 'checkouts' | 'merges'>;
+    environments: Pick<Environments, 'onInsideGrew'>;
 }
 
 export async function wireLanguage({
@@ -49,7 +52,8 @@ export async function wireLanguage({
     providers,
     lineage,
     seams,
-    git
+    git,
+    environments
 }: LanguageInput): Promise<LanguageBundle> {
     const host = new LanguageHost({
         root: join(home, 'language-servers'),
@@ -66,6 +70,7 @@ export async function wireLanguage({
         agentWorktrees: (folder) => git.worktrees.agentWorktrees(folder)
     });
     await host.load();
+    environments.onInsideGrew(() => void bestEffort('Stopping the language servers of a folder an environment shows', host.stopRefused()));
     const editorAssist = new EditorAssistModel({ home, registry: providers.providers, accounts: providers.accounts });
     const provenance = new ProvenanceService({
         home,

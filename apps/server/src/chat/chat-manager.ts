@@ -30,6 +30,7 @@ import {
 import { RUIMTE_UI_FENCE } from '../context/ui-fence.ts';
 import { isPathSegment } from '../disk/path-segment.ts';
 import { realOrNull } from '../disk/real-path.ts';
+import { CHAT_ID_VARIABLE } from '../environments/start-owner.ts';
 import { errorText } from '../error-text.ts';
 import { passedOverNote, type ProjectAccountChooser } from '../projects/project-accounts.ts';
 import { attachedReferences, type Reference } from '../projects/references.ts';
@@ -526,8 +527,13 @@ export class ChatManager {
         return (attached) => attachedReferences(attached, (id: string): Reference | null => this.facts.reference(chatId, id));
     }
 
-    /* A token per load of the chat, which the CLI presents to the daemon's MCP server as its bearer. The one of an earlier load ends here. */
-    private envFor(chatId: string, base: Record<string, string>): Record<string, string> {
+    /*
+     * The chat's id, by which its start finds its project (`Environments`), and a token per load of the chat, which the CLI
+     * presents to the daemon's MCP server as its bearer. The one of an earlier load ends here.
+     */
+    private envFor(chatId: string, given: Record<string, string>): Record<string, string> {
+        const base = { ...given, [CHAT_ID_VARIABLE]: chatId };
+
         if (this.contextUrl === null) {
             return base;
         }

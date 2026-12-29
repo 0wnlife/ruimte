@@ -199,6 +199,12 @@ function handle(message: Incoming): void {
 
             return core.runTool(message.method, message.payload, message.context);
         });
+    } else if (message.type === 'environment') {
+        void answer(message.id, async () => {
+            await loaded;
+
+            return core.runEnvironment(message.name, message.method, message.args);
+        });
     } else if (message.type === 'nodeContext') {
         void answer(message.id, async () => {
             await loaded;

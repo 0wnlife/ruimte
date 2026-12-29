@@ -1,6 +1,7 @@
 import { ModelCatalog, ProviderRegistry as AgentProviderRegistry, type ChatProvider, type CliDetection } from '@adecore/agents/providers';
 import { pickerGroupsOf, type AgentKind, type ModelSelection, type ProviderInfo } from '@ruimte/contracts';
 import type { AnthropicClaudeApiService } from './anthropic-claude-api-service.ts';
+import type { ChatPlaces } from './chat-places.ts';
 import type { NanoGptService } from './nanogpt-service.ts';
 import { createProviders, type ProviderCommands } from './table.ts';
 
@@ -26,6 +27,8 @@ interface ProviderRegistryOptions {
     home?: string;
     // What starts Claude Code and Codex when it is not the one on the path, and how Codex's help is read: a test's fakes.
     commands?: ProviderCommands;
+    // Where chats run; on the machine without it.
+    places?: ChatPlaces;
 }
 
 /* What the daemon knows about each agent CLI and API provider. */
@@ -38,7 +41,8 @@ export class ProviderRegistry extends AgentProviderRegistry {
     constructor(options: ProviderRegistryOptions = {}) {
         const table = createProviders({
             ...(options.home === undefined ? {} : { home: options.home }),
-            ...(options.commands === undefined ? {} : { commands: options.commands })
+            ...(options.commands === undefined ? {} : { commands: options.commands }),
+            ...(options.places === undefined ? {} : { places: options.places })
         });
 
         super({ providers: options.providers ?? table.providers, ...(options.detect ? { detect: options.detect } : {}) });

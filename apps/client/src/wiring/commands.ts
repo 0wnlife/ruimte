@@ -25,6 +25,8 @@ import { DEVICE_COMMANDS } from '@/devices/command-table';
 import { DIAGRAM_COMMANDS } from '@/diagram/command-table';
 import { DICTATION_COMMANDS } from '@/dictation/command-table';
 import { DRAWING_COMMANDS } from '@/drawing/command-table';
+import { ENVIRONMENT_COMMANDS } from '@/environments/command-table';
+import { environmentFacts } from '@/environments/menu-facts';
 import { FILE_COMMANDS } from '@/files/command-table';
 import { fileFacts } from '@/files/menu-facts';
 import { FIND_COMMANDS } from '@/find/command-table';
@@ -75,6 +77,7 @@ export function installCommands(): void {
     registerCommands(PROCESS_COMMANDS);
     registerCommands(PROBLEMS_COMMANDS);
     registerCommands(LAUNCH_COMMANDS);
+    registerCommands(ENVIRONMENT_COMMANDS);
     registerCommands(ATTENTION_COMMANDS);
     registerCommands(TERMINAL_COMMANDS);
     registerCommands(DRAWING_COMMANDS);
@@ -92,6 +95,7 @@ export function installCommands(): void {
         canvasFacts,
         captureFacts,
         chatFacts,
+        environmentFacts,
         fileFacts,
         languageFacts,
         launchFacts,

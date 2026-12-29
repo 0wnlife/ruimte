@@ -25,7 +25,11 @@ const UNCOUNTED_ROWS = [
     'chat-turn-next',
     'capture-record',
     'capture-screenshot',
-    'capture-stop'
+    'capture-stop',
+    'environment-choose',
+    'environment-start',
+    'environment-stop',
+    'environment-restart'
 ];
 
 describe('commandUsageName', () => {

@@ -12,6 +12,7 @@ import type { ChatMover } from './chat-move.ts';
 import type { ClientsBundle } from './clients.ts';
 import type { DatabasesBundle } from './databases.ts';
 import type { DevicesBundle } from './devices.ts';
+import type { EnvironmentsBundle } from './environments.ts';
 import type { ExtensionsBundle } from './extensions.ts';
 import type { GitBundle } from './git.ts';
 import type { LanguageBundle } from './language.ts';
@@ -37,6 +38,7 @@ export interface DaemonBundles {
     machine: MachineBundle;
     stores: AgentStores;
     stats: UsageStatsBundle;
+    environments: EnvironmentsBundle;
     providers: ProvidersBundle;
     computer: ComputerUse;
     agents: AgentsBundle;

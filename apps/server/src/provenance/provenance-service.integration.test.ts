@@ -1,10 +1,12 @@
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { realpathSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentEvent } from '@adecore/agents/host';
 import type { ChatToolItem, ChatTurnItem, ProvenanceRun } from '@ruimte/contracts';
 import { MachineHome } from '../disk/machine-home.ts';
+import { provideInsideFolders } from '../disk/machine-start.ts';
 import { Checkpoints } from '../git/checkpoints.ts';
 import { gitIn, repoTemplate, type RepoTemplate } from '../git/test-repo.ts';
 import type { SessionEvent } from '../wire.ts';
@@ -152,6 +154,21 @@ function spans(runs: readonly ProvenanceRun[]): Array<[number, number]> {
 }
 
 describe('the recorder', () => {
+    test('keeps what a tool wrote in a folder where git may not start on this machine', async () => {
+        const t = await setup();
+        await t.startTurn('turn-1');
+        const stop = provideInsideFolders({ folders: () => [realpathSync(t.repo)], worktreeFolders: () => [] });
+
+        try {
+            await t.write('score.ts', SCORE.replace('    return c.hits;', '    return c.hits * 2;'));
+            t.edit('turn-1', '    return c.hits;', '    return c.hits * 2;');
+            await t.service.idle();
+            expect(spans((await t.service.read('p1', join(t.repo, 'score.ts'))).runs)).toEqual([[2, 2]]);
+        } finally {
+            stop();
+        }
+    });
+
     test('a Claude Edit marks the lines it wrote, with what it replaced, the prompt and the turn', async () => {
         const t = await setup();
         await t.startTurn('turn-1');

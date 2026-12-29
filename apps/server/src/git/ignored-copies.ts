@@ -7,6 +7,7 @@ import { isWithin } from '@adecore/utils/path';
 import type { GitRepo, UncopiedFile, WorktreeFilesResult } from '@ruimte/contracts';
 import { z } from 'zod';
 import { isMachineStatePath, type MachineHome } from '../disk/machine-home.ts';
+import { RunsInsideError } from '../disk/machine-start.ts';
 import { toPosix } from '../disk/posix-path.ts';
 import { realOfNearest, realOrSelf } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
@@ -267,19 +268,31 @@ export class IgnoredCopies {
      */
     private async sourcesOf(folder: string): Promise<Source[]> {
         const sources: Source[] = [];
+        let refused: RunsInsideError | null = null;
 
         for (const repo of await this.options.repos(folder)) {
             if (repo.kind === 'submodule' || repo.outside === true) {
                 continue;
             }
 
-            const checkout = await this.options.checkoutOf(repo.path).catch(() => null);
+            const checkout = await this.options.checkoutOf(repo.path).catch((e: unknown) => {
+                if (e instanceof RunsInsideError) {
+                    refused ??= e;
+                }
+
+                return null;
+            });
 
             if (checkout === null || (repo.kind === 'nested' && checkout.root !== checkout.main) || sources.some((source) => source.main === checkout.main)) {
                 continue;
             }
 
             sources.push(checkout);
+        }
+
+        // A repository where git may not start does not take the others with it. With no other, the person hears why there is nothing.
+        if (sources.length === 0 && refused !== null) {
+            throw refused;
         }
 
         return sources;

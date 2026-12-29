@@ -1,12 +1,13 @@
 import type { CodexClientInfo } from '@adecore/agents/chat';
 import { copilotUsageDirectory, createClaudeProvider, createCodexProvider, type ChatProvider } from '@adecore/agents/providers';
 import type { AgentKind } from '@ruimte/contracts';
-import { withRuimteMcp } from '../ruimte-mcp.ts';
 import { VERSION } from '../version.ts';
 import { acpCatalogStore } from './acp-catalog-store.ts';
 import { createAntigravityProvider, createCopilotProvider, createGrokProvider } from './acp-providers.ts';
 import { createAnthropicClaudeApiProvider } from './anthropic-claude-api-provider.ts';
 import { AnthropicClaudeApiService } from './anthropic-claude-api-service.ts';
+import { MACHINE_PLACES, type ChatPlaces } from './chat-places.ts';
+import { withSavedImagesOfMachine } from './codex-saved-images.ts';
 import { createNanoGptProvider } from './nanogpt-provider.ts';
 import { NanoGptService } from './nanogpt-service.ts';
 
@@ -21,6 +22,7 @@ interface ProviderContext {
     readonly claudeApi: AnthropicClaudeApiService;
     // What starts a CLI when it is not the one on the path (a test's fake), and how Codex's `--help` is read.
     readonly commands: ProviderCommands;
+    readonly places: ChatPlaces;
     provider(kind: AgentKind): ChatProvider;
 }
 
@@ -45,33 +47,43 @@ const ROWS: readonly ProviderRow[] = [
     {
         kind: 'claude',
         modelFeed: true,
-        create: ({ commands }) => createClaudeProvider({ launch: withRuimteMcp, ...(commands.claude ? { command: commands.claude } : {}) })
+        create: ({ commands, places }) => createClaudeProvider({ launch: places.ofProcess, ...(commands.claude ? { command: commands.claude } : {}) })
     },
     {
         kind: 'codex',
         modelFeed: true,
-        create: ({ commands }) =>
-            createCodexProvider({
-                client: RUIMTE_CODEX_CLIENT,
-                launch: withRuimteMcp,
-                ...(commands.codex ? { command: commands.codex } : {}),
-                ...(commands.codexHelp ? { help: commands.codexHelp } : {})
-            })
+        create: ({ commands, places }) =>
+            withSavedImagesOfMachine(
+                createCodexProvider({
+                    client: RUIMTE_CODEX_CLIENT,
+                    launch: places.ofProtocol,
+                    ...(commands.codex ? { command: commands.codex } : {}),
+                    ...(commands.codexHelp ? { help: commands.codexHelp } : {})
+                }),
+                places
+            )
     },
     {
         kind: 'antigravity',
         modelFeed: true,
-        create: (context) => createAntigravityProvider(catalogStoreOf(context, 'antigravity'), context.home)
+        create: (context) => createAntigravityProvider(catalogStoreOf(context, 'antigravity'), context.home, context.places.ofProtocol)
     },
     {
         kind: 'copilot',
         modelFeed: true,
         create: (context) =>
-            createCopilotProvider(catalogStoreOf(context, 'copilot'), context.home === undefined ? undefined : copilotUsageDirectory(context.home))
+            createCopilotProvider(
+                catalogStoreOf(context, 'copilot'),
+                context.home === undefined ? undefined : copilotUsageDirectory(context.home),
+                context.places.ofProtocol
+            )
     },
-    { kind: 'grok', modelFeed: true, create: (context) => createGrokProvider(catalogStoreOf(context, 'grok')) },
-    { kind: 'nanogpt', create: (context) => createNanoGptProvider(context.nanogpt) },
-    { kind: 'anthropic-claude-api', create: (context) => createAnthropicClaudeApiProvider(context.claudeApi, context.provider('claude')) }
+    { kind: 'grok', modelFeed: true, create: (context) => createGrokProvider(catalogStoreOf(context, 'grok'), context.places.ofProtocol) },
+    { kind: 'nanogpt', create: (context) => createNanoGptProvider(context.nanogpt, context.places) },
+    {
+        kind: 'anthropic-claude-api',
+        create: (context) => createAnthropicClaudeApiProvider(context.claudeApi, context.provider('claude'), { launch: context.places.ofMachine })
+    }
 ];
 
 function catalogStoreOf(context: ProviderContext, kind: AgentKind) {
@@ -94,6 +106,7 @@ export function modelFeedKinds(): AgentKind[] {
 interface ProviderTableOptions {
     home?: string;
     commands?: ProviderCommands;
+    places?: ChatPlaces;
 }
 
 interface ProviderSet {
@@ -111,6 +124,7 @@ export function createProviders(options: ProviderTableOptions = {}): ProviderSet
     const context: ProviderContext = {
         home: options.home,
         commands: options.commands ?? {},
+        places: options.places ?? MACHINE_PLACES,
         nanogpt,
         get claudeApi() {
             // Its options come from Claude Code's catalog, so it is made once that provider is.

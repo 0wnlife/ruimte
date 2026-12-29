@@ -21,6 +21,8 @@ import { openedChildSource } from '../context/opened-child.ts';
 import { hasDatabaseConnections } from '../database/connection-store.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import type { EndpointIdentity } from '../endpoint-id.ts';
+import type { Environments } from '../environments/environments.ts';
+import { withoutChatId } from '../environments/start-owner.ts';
 import type { Checkpoints } from '../git/checkpoints.ts';
 import { fileChange } from '../git/diff.ts';
 import { readLog } from '../git/log.ts';
@@ -139,6 +141,8 @@ interface AgentsInput {
     identity: EndpointIdentity;
     stores: AgentStores;
     providers: ProvidersBundle;
+    // Where a bound project's terminals run.
+    environments: Environments;
     computer: ComputerUse;
     machineHome: MachineHome;
     seams: Pick<DaemonSeams, 'clock' | 'env' | 'pty' | 'chatSpawn' | 'git' | 'nameChat' | 'observers' | 'skillDisk'>;
@@ -175,7 +179,17 @@ export interface AgentsBundle {
     messagesFor(targetId: string): string[];
 }
 
-export async function wireAgents({ runtime, identity, stores, providers, computer, machineHome, seams, later }: AgentsInput): Promise<AgentsBundle> {
+export async function wireAgents({
+    runtime,
+    identity,
+    stores,
+    providers,
+    environments,
+    computer,
+    machineHome,
+    seams,
+    later
+}: AgentsInput): Promise<AgentsBundle> {
     const { config } = runtime;
     const { clock } = seams;
     const { snapshots, prompts, lineage, notices, outbox, tasks, commandApprovals, modeApprovals } = stores;
@@ -207,7 +221,7 @@ export async function wireAgents({ runtime, identity, stores, providers, compute
 
         return folder === null || folder === scratchFolderOf(config.home) || untrusted.node(nodeId) ? undefined : defaultClaudeMemoryFolder(folder, seams.env);
     };
-    const oneShot = new OneShotPlace(config.home, untrusted);
+    const oneShot = new OneShotPlace(config.home, (folder) => untrusted.inFolder(folder));
     const textModels = new ShortTextModels({
         choice: () => identity.textModel,
         registry: providers.providers,
@@ -236,6 +250,7 @@ export async function wireAgents({ runtime, identity, stores, providers, compute
         agents: new AgentStore(config.home),
         hookUrl: runtime.hookUrl,
         contextUrl: runtime.contextUrl,
+        environments,
         contextFor: (sessionId) => context.list(sessionId),
         // Only a chat starts with a brief, which a routine run gives; a terminal hears the prompt alone.
         firstPrompt: async (sessionId) => (await prompts.take(sessionId))?.prompt ?? null,
@@ -382,7 +397,8 @@ export async function wireAgents({ runtime, identity, stores, providers, compute
             }
 
             // A skill Ruimte ships reads as its title, so a chat started with `$ruimte-design` is not named after Ruimte.
-            const input = { ...base, prompt: withSkillTitlesRead(base.prompt, RUIMTE_SKILLS), answer: withSkillTitlesRead(base.answer, RUIMTE_SKILLS) };
+            const env = base.env === undefined ? {} : { env: withoutChatId(base.env) };
+            const input = { ...base, ...env, prompt: withSkillTitlesRead(base.prompt, RUIMTE_SKILLS), answer: withSkillTitlesRead(base.answer, RUIMTE_SKILLS) };
 
             return await textModels.title(input, async () => seams.nameChat(providers.providers, provider, { ...input, cwd: await oneShot.cwdFor(input.cwd) }));
         },
@@ -419,7 +435,11 @@ export async function wireAgents({ runtime, identity, stores, providers, compute
             },
             modeCeiling: bounds.modeCeiling,
             peerChat: (chatId) => untrusted.node(chatId),
-            checkCwd: bounds.checkCwd,
+            // A chat in a bound project waits here for its environment, which its synchronous start cannot.
+            checkCwd: async (chatId, cwd) => {
+                await bounds.checkCwd(chatId, cwd);
+                await environments.place({ owner: environments.ownerOf(chatId), cwd });
+            },
             projectFolder: folderOf,
             holdsProject: async (chatId, clientId) => {
                 const place = index().locate(chatId);

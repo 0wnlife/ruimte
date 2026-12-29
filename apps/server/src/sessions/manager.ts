@@ -13,6 +13,10 @@ import { borrowedHook, modeOfHook, normalizeHook, requestOfHook, settleWaiting }
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
 import { contextHint, toolsNote } from '../context/context-note.ts';
+import { realOrNull } from '../disk/real-path.ts';
+import type { StartVariables } from '../environments/boot.ts';
+import type { Environments } from '../environments/environments.ts';
+import type { InsideTerminal } from '../environments/inside-starts.ts';
 import { errorText } from '../error-text.ts';
 import {
     DEFAULT_RUNTIME_MODE,
@@ -28,8 +32,8 @@ import { TERMINAL_TOKEN_VARIABLE, ruimteCliMcp } from '../ruimte-mcp.ts';
 import { shellQuoteAlways } from '../shell-quote.ts';
 import { countUsage } from '../stats/usage-stats.ts';
 import type { SessionEvent, SessionSink } from '../wire.ts';
-import { Session } from './session.ts';
-import type { ShellEnvironment } from './shell-integration.ts';
+import { Session, startLineVariables } from './session.ts';
+import { INSIDE_SHELL_INTEGRATION, type ShellEnvironment } from './shell-integration.ts';
 import type { SessionSnapshot, SnapshotStore } from './snapshot-store.ts';
 import { isTerminalReply } from './terminal-replies.ts';
 
@@ -89,6 +93,8 @@ interface CreateSessionOptions {
     cols: number;
     rows: number;
     cwd?: string;
+    // The project it belongs to, for a node no save holds yet or a session that is no node.
+    projectId?: string;
     shell?: string;
     command?: string;
     // An agent CLI to start instead of a plain command; the daemon builds the line it types.
@@ -104,6 +110,16 @@ interface CreateSessionOptions {
     // Not on the wire: a session no node stands for, opened for one client, such as a login. Its command
     // is the daemon's own and never held, it ends when that client leaves, and Processes names it `label`.
     forClient?: ClientSession;
+}
+
+/* The part of `Environments` a terminal needs. */
+export type TerminalEnvironments = Pick<Environments, 'ownerOf' | 'placeTerminal'>;
+
+interface SessionVariables {
+    env: Record<string, string>;
+    // The same by who chose them, for a session that starts inside an environment.
+    variables: StartVariables;
+    hookToken: string;
 }
 
 interface ClientSession {
@@ -142,6 +158,8 @@ export interface SessionManagerOptions {
     claudeTitles?: { forTranscript(path: string): Promise<string | null> };
     // Where the Codex TUI's own name for a thread is read, by the thread id its hooks carry, in the index of the home it runs under.
     codexTitles?: { forThread(threadId: string, index?: string): Promise<string | null> };
+    // Where a project's terminals run: on the machine, or inside the environment its project is bound to.
+    environments?: TerminalEnvironments;
     // Which commands a person on this machine let a shell type; a test about something else passes `OPEN_BOUNDS` (`open-bounds-test-helpers.ts`).
     commands: CommandGate;
     // The widest mode the agent of this node may start in, whatever the node says; null for no limit.
@@ -213,6 +231,7 @@ export class SessionManager {
     // When each session last looked for its name, so the tool hooks of a busy turn do not all read.
     private readonly titleReadAt = new Map<string, number>();
     readonly hookUrl: string | null;
+    private readonly environments: TerminalEnvironments | null;
     readonly contextUrl: string | null;
     private readonly contextFor: (sessionId: string) => ContextSource[];
     private readonly firstPrompt: (sessionId: string) => Promise<string | null>;
@@ -246,6 +265,7 @@ export class SessionManager {
         this.agents = options.agents ?? null;
         this.env = options.env ?? process.env;
         this.hookUrl = options.hookUrl ?? null;
+        this.environments = options.environments ?? null;
         this.contextUrl = options.contextUrl ?? null;
         this.contextFor = options.contextFor ?? (() => []);
         this.firstPrompt = options.firstPrompt ?? (() => Promise.resolve(null));
@@ -352,27 +372,35 @@ export class SessionManager {
             options.command && options.forClient === undefined && !(await this.commands.approved(options.sessionId, options.command, cwd))
                 ? options.command
                 : null;
-        const startLine = held === null ? (options.command ?? (await this.startLine(options.sessionId, launch, restoredAgent !== undefined))) : undefined;
-        const command = startLine === undefined ? undefined : this.handingBack(startLine);
-        const session = this.spawn({
-            id: options.sessionId,
-            shell,
-            // Interactive as well as login, so PATH and version managers are what a terminal of this person has.
-            args: options.args ?? (options.exec === undefined ? defaultShellArgs(shell) : [...defaultShellArgs(shell), '-i', '-c', options.exec]),
-            cwd,
-            cols: options.cols,
-            rows: options.rows,
-            command,
-            restoredScreen,
-            restoredAgent,
-            launch,
-            env: options.env ? { ...env, ...options.env } : env
+        const prepared = this.sessionEnv(options.sessionId, env, options.env);
+        // A plain shell inside gets Ruimte's integration as one on the machine does (`spawn`), its files put there first.
+        const integrated = this.shellEnvironment !== undefined && launch === undefined && (options.command === undefined || held !== null);
+        let command: string | undefined;
+        // Once the place is known, since an agent inside an environment is given no folder of this machine.
+        const buildLine = async (isInside: boolean): Promise<void> => {
+            const line =
+                held === null ? (options.command ?? (await this.startLine(options.sessionId, launch, restoredAgent !== undefined, isInside))) : undefined;
+            command = line === undefined || isInside ? line : this.handingBack(line);
+        };
+        const inside = await this.insideOf(options, cwd, prepared.variables, launch?.kind, integrated, async () => {
+            await buildLine(true);
+            return startLineVariables(command);
         });
+        let session: Session;
+        try {
+            if (inside === null) {
+                await buildLine(false);
+            }
+            session = this.spawnSession(options, { shell, cwd, command, restoredScreen, restoredAgent, launch, prepared, inside });
+        } catch (e) {
+            inside?.discard();
+            throw e;
+        }
         session.heldCommand = held;
         if (unoffered !== null) {
             session.notice(`Ruimte: ${unoffered} is not available on this machine, so this terminal started without it.`);
         }
-        session.handedBack = command !== undefined && this.handsBack();
+        session.handedBack = command !== undefined && inside === null && this.handsBack();
         this.sessions.set(session.id, session);
         // A launch runs its command through `exec` and counts as a launch, not as a terminal.
         if (options.exec === undefined) {
@@ -484,8 +512,8 @@ export class SessionManager {
 
     private typeHeld(session: Session, command: string): void {
         if (!session.exited) {
-            session.write(`${this.handingBack(command)}\n`);
-            session.handedBack = this.handsBack();
+            session.write(`${session.runsInside ? command : this.handingBack(command)}\n`);
+            session.handedBack = !session.runsInside && this.handsBack();
         }
         this.broadcastListChanged();
     }
@@ -510,7 +538,8 @@ export class SessionManager {
      * dialect, so there Git Bash runs the line from a file, which needs no quoting, and the prompt returns after.
      */
     private async typedResume(session: Session, line: string): Promise<string> {
-        if (this.platform !== 'win32') {
+        // A shell inside an environment is POSIX whatever this machine is.
+        if (this.platform !== 'win32' || session.runsInside) {
             return line;
         }
         const native = ['pwsh', 'powershell', 'cmd'].includes(shellName(session.shell));
@@ -547,6 +576,8 @@ export class SessionManager {
             reported.subagentId !== null && current !== null && reported.agentSessionId !== current.agentSessionId
                 ? { ...reported, agentSessionId: current.agentSessionId, transcriptPath: null }
                 : reported;
+        // Read on this machine, so it is the file here that counts, or none.
+        const transcriptPath = outcome.transcriptPath === null ? null : session.transcriptFile(outcome.transcriptPath);
         const settled = settleWaiting(this.waiting.get(session.id) ?? new Set(), outcome, session.agent?.status ?? null);
         this.waiting.set(session.id, settled.waiting);
         const updatedAt = Date.now();
@@ -565,7 +596,7 @@ export class SessionManager {
                 : {
                       kind,
                       agentSessionId: outcome.agentSessionId,
-                      transcriptPath: outcome.transcriptPath ?? session.agent?.transcriptPath ?? null,
+                      transcriptPath: transcriptPath ?? session.agent?.transcriptPath ?? null,
                       ...(suggestedTitle !== undefined ? { suggestedTitle } : {}),
                       status: settled.status,
                       ...(requests.length > 0 ? { requests } : {}),
@@ -849,14 +880,14 @@ export class SessionManager {
     }
 
     // Restored shells resume after attach; typing here could land in the input of a CLI that is still alive.
-    private async startLine(sessionId: string, launch: AgentLaunch | undefined, restored: boolean): Promise<string | undefined> {
+    private async startLine(sessionId: string, launch: AgentLaunch | undefined, restored: boolean, inside: boolean): Promise<string | undefined> {
         if (!launch || restored) {
             return undefined;
         }
         await this.providers.get(launch.kind).terminal?.prepare?.();
         const note = this.noteFor(sessionId);
         const mcp = this.mcpEndpoint();
-        const memoryFolder = this.memoryFolder(sessionId);
+        const memoryFolder = inside ? undefined : this.memoryFolder(sessionId);
         if (launch.resume) {
             return resumeOrFreshCommand(this.providers, launch, launch.resume, note, mcp, memoryFolder);
         }
@@ -864,7 +895,7 @@ export class SessionManager {
         const prompt = (await this.firstPrompt(sessionId)) ?? undefined;
         const line = terminalCommand(this.providers, launch, prompt, note, mcp, memoryFolder);
 
-        return this.platform === 'win32' && prompt?.startsWith('/') ? `${keepingFromPathConversion(prompt)} ${line}` : line;
+        return this.platform === 'win32' && !inside && prompt?.startsWith('/') ? `${keepingFromPathConversion(prompt)} ${line}` : line;
     }
 
     /*
@@ -876,8 +907,10 @@ export class SessionManager {
         const launch: AgentLaunch = session.launch?.kind === agent.kind ? session.launch : { kind: agent.kind };
         const note = this.noteFor(session.id);
         const mcp = this.mcpEndpoint();
-        const memoryFolder = this.memoryFolder(session.id);
-        if (agent.transcriptPath === null) {
+        // The memory folder is on this machine, where nothing inside an environment reaches it.
+        const memoryFolder = session.runsInside ? undefined : this.memoryFolder(session.id);
+        // A transcript inside an environment is not on this machine, so only the CLI there can tell whether it resumes.
+        if (agent.transcriptPath === null || session.runsInside) {
             return resumeOrFreshCommand(this.providers, launch, agent.agentSessionId, note, mcp, memoryFolder);
         }
         if (existsSync(agent.transcriptPath)) {
@@ -905,29 +938,19 @@ export class SessionManager {
         restoredScreen?: string;
         restoredAgent?: AgentInfo;
         launch?: AgentLaunch;
-        env: Record<string, string | undefined>;
+        env: Record<string, string>;
+        hookToken: string;
+        inside?: InsideTerminal;
     }): Session {
-        const env = Object.fromEntries(Object.entries(options.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
-        env.TERM = 'xterm-256color';
-        env.COLORTERM = 'truecolor';
-        env.RUIMTE_SESSION_ID = options.id;
-        const hookToken = randomBytes(24).toString('base64url');
-        if (this.hookUrl) {
-            env.RUIMTE_HOOK_URL = this.hookUrl;
-            env.RUIMTE_HOOK_TOKEN = hookToken;
-        }
-        if (this.contextUrl) {
-            env.RUIMTE_CONTEXT_URL = this.contextUrl;
-        }
-        if (!options.command && !options.launch && options.args.every((arg) => ['-l', '-i'].includes(arg))) {
+        const { env } = options;
+        // A shell inside gets its integration through its environment's boot script instead (`placeTerminal`).
+        if (!options.inside && !options.command && !options.launch && options.args.every((arg) => ['-l', '-i'].includes(arg))) {
             this.shellEnvironment?.(options.shell, env);
         }
 
         try {
             return new Session({
                 ...options,
-                env,
-                hookToken,
                 motd: motdOf(contextHint(this.contextFor(options.id)), this.firstNotices(options.id)),
                 adapter: this.adapter,
                 deliver: (clientId, data) => this.emit(clientId, { event: 'session.output', payload: { sessionId: options.id, data } }),
@@ -941,6 +964,94 @@ export class SessionManager {
         } catch (e) {
             throw new SessionError('spawn-failed', e instanceof Error ? e.message : `Could not start ${options.shell}`);
         }
+    }
+
+    /* The session of a create, on the machine or, with `inside`, through its environment's exec. */
+    private spawnSession(
+        options: CreateSessionOptions,
+        start: {
+            shell: string;
+            cwd: string;
+            command: string | undefined;
+            restoredScreen: string | undefined;
+            restoredAgent: AgentInfo | undefined;
+            launch: AgentLaunch | undefined;
+            prepared: SessionVariables;
+            inside: InsideTerminal | null;
+        }
+    ): Session {
+        const { shell, inside } = start;
+        return this.spawn({
+            id: options.sessionId,
+            shell: inside?.shell ?? shell,
+            // Interactive as well as login, so PATH and version managers are what a terminal of this person has.
+            args:
+                inside?.args ?? options.args ?? (options.exec === undefined ? defaultShellArgs(shell) : [...defaultShellArgs(shell), '-i', '-c', options.exec]),
+            cwd: start.cwd,
+            cols: options.cols,
+            rows: options.rows,
+            command: start.command,
+            restoredScreen: start.restoredScreen,
+            restoredAgent: start.restoredAgent,
+            launch: start.launch,
+            env: inside?.env ?? start.prepared.env,
+            hookToken: start.prepared.hookToken,
+            ...(inside === null ? {} : { inside })
+        });
+    }
+
+    /* The variables of a session and the token its hooks present, before it is placed anywhere. */
+    private sessionEnv(sessionId: string, machine: Record<string, string | undefined>, approved: Record<string, string> = {}): SessionVariables {
+        const hookToken = randomBytes(24).toString('base64url');
+        const own: Record<string, string> = {
+            TERM: 'xterm-256color',
+            COLORTERM: 'truecolor',
+            RUIMTE_SESSION_ID: sessionId,
+            ...(this.hookUrl ? { RUIMTE_HOOK_URL: this.hookUrl, RUIMTE_HOOK_TOKEN: hookToken } : {}),
+            ...(this.contextUrl ? { RUIMTE_CONTEXT_URL: this.contextUrl } : {})
+        };
+        const env = Object.fromEntries(
+            Object.entries({ ...machine, ...approved, ...own }).filter((entry): entry is [string, string] => entry[1] !== undefined)
+        );
+
+        return { env, variables: { base: { ...machine, ...own }, approved }, hookToken };
+    }
+
+    /*
+     * The program that runs this session inside its project's environment, or null on the machine; refuses one that is not
+     * ready. With `agent`, the CLI a terminal agent starts, an environment without that CLI refuses it too, rather than open
+     * a shell that cannot find it.
+     */
+    private async insideOf(
+        { sessionId, projectId, exec, forClient }: CreateSessionOptions,
+        cwd: string,
+        variables: StartVariables,
+        agent: string | undefined,
+        integrated: boolean,
+        lateVariables: () => Promise<Record<string, string>>
+    ): Promise<InsideTerminal | null> {
+        if (this.environments === null) {
+            return null;
+        }
+        const placed = await this.environments.placeTerminal({
+            // A login, or a shell a person opens outside any project, is the machine's own.
+            owner: forClient !== undefined && projectId === undefined ? { kind: 'none' } : this.environments.ownerOf(sessionId, projectId),
+            cwd,
+            sessionId,
+            variables,
+            run:
+                exec !== undefined
+                    ? { kind: 'shell-command', command: exec }
+                    : integrated
+                      ? { kind: 'shell', integration: INSIDE_SHELL_INTEGRATION }
+                      : { kind: 'shell' },
+            agent,
+            lateVariables
+        });
+        if (placed.kind === 'blocked') {
+            throw new SessionError('spawn-failed', placed.reason);
+        }
+        return placed.kind === 'inside' ? placed.terminal : null;
     }
 
     private handleExit(sessionId: string, exitCode: number): void {
@@ -995,7 +1106,8 @@ export class SessionManager {
         const source = this.providers.get(agent.kind).subagentSource;
         // The hooks name the transcript, which already sits in the folder of the account the CLI runs under.
         if (source === 'claude-transcript' && claude && path !== null) {
-            return () => claude.forTranscript(path);
+            // A process inside can put a link where the file was since its hook named it.
+            return async () => (session.runsInside && (await realOrNull(path)) !== path ? null : await claude.forTranscript(path));
         }
         if (source === 'codex-thread' && codex && threadId !== null) {
             if (this.accounts === null) {

@@ -1,7 +1,8 @@
 import { realpath } from 'node:fs/promises';
-import { relative, resolve, sep } from 'node:path';
+import { basename, relative, resolve, sep } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import { climbsOut, isBelow } from '@adecore/utils/path';
+import { refuseStartInside } from '../disk/machine-start.ts';
 import { realOrNull } from '../disk/real-path.ts';
 import { limitAwake, realTimers } from '../timers.ts';
 import { GIT, isTrustedGitFolder, refusedAsBare } from './bare-repository.ts';
@@ -87,7 +88,8 @@ const KILL_GRACE_MS = 2000;
 
 /* `runGit` with stdout as the bytes git wrote, for content that is not known to be text. A git that
    cannot start reads as code 128, the same code git itself uses for "this is not a repository". */
-export async function runGitBytes(args: string[], cwd: string, options: GitOptions = {}): Promise<GitResult<Uint8Array>> {
+export async function runGitBytes(args: string[], asked: string, options: GitOptions = {}): Promise<GitResult<Uint8Array>> {
+    const cwd = await refuseStartInside(asked);
     const result = await spawnGit([...GIT, ...args], cwd, options);
 
     // The main path of a worktree list is the repository itself when that is bare, and the daemon works from there.
@@ -353,7 +355,9 @@ async function pump(stream: ReadableStream<Uint8Array>, onLine: (line: string) =
  * `GIT_TERMINAL_PROMPT` keeps a credential prompt from stalling the daemon on a socket nobody can
  * type into, and `LC_ALL` keeps the words a summary reads for the ones git writes in C.
  */
-export async function streamCommand(command: string, args: string[], cwd: string, options: StreamOptions = {}): Promise<GitResult> {
+export async function streamCommand(command: string, args: string[], asked: string, options: StreamOptions = {}): Promise<GitResult> {
+    // `gh` runs git itself in the folder it starts in.
+    const cwd = await refuseStartInside(asked, command === 'git' || command === 'gh' ? undefined : basename(command));
     const onLine = options.onLine ?? ((): void => undefined);
     const started = command === 'git' ? await gitWithHooks(cwd) : [command];
     let proc;

@@ -153,6 +153,10 @@ A chat node or a chat view renders to `pdf` and `png` with `chats.read` and `fil
 
 `defineLanguageServer` in `server/` adds a server like one a person added, and it starts without asking: installing the extension was the approval. The same name changes it, and removing the extension removes it, unless a person edited it in Settings.
 
+## Environments
+
+`defineEnvironment` in `server/` (permission `environments.provide`) adds a place where a project runs, such as a container. The machine keeps the bindings, the readiness and everything a process inside needs; the rules are in `apps/server/src/environments/CLAUDE.md`. Having one starts `server/` with the machine, as a tool does, since a project bound to it cannot start a terminal without it. The host keeps each definition as `<extension>/<id>` while the process runs and drops it with the process (`forgetTools`), so a bound project is blocked, never placed on the machine, while its extension is off. `start`, `stop` and `restart` may take 30 minutes (`ENVIRONMENT_CONTROL_TIMEOUT_MS`), since a start may build an image; `environment.control` answers at once and the end comes as `environment.changed`. No provider lives in this repository: the Docker, Podman and devcontainer providers are separate extensions, built on this public API alone.
+
 ## Station
 
 Station has no shell, so it runs what the machine in front has. `extension.clientFiles` hands over everything but `server/`, the page caches it under the machine it came from (a dev link under a digest of its files, since its build number starts over with the machine), and `extension-files-sw.js` answers it on the page's own origin, under the same `script-src 'self'`. A window runs the extensions of its own machine. A `frame` surface shows a notice there: a sandboxed frame gets no policy from the worker.

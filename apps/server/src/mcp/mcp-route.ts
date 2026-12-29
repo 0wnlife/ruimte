@@ -5,6 +5,7 @@ import { locatedPlace, type AgentHost } from '../agent-calls/host.ts';
 import { callerKind } from '../agent-calls/tasks.ts';
 import { AgentFiles } from '../agent-files/files.ts';
 import type { ArtifactUploads } from '../agent-files/uploads.ts';
+import { ifInside } from '../disk/machine-start.ts';
 import { errorText } from '../error-text.ts';
 import { ProjectError } from '../projects/project-error.ts';
 import { MCP_MAX_IMAGE_BYTES } from '../ruimte-mcp.ts';
@@ -99,7 +100,12 @@ function toolContext(caller: string, deps: McpDeps): ToolContext {
     const folders = async (): Promise<AgentFiles> => {
         const place = locatedPlace(deps.host.projects, caller);
 
-        return AgentFiles.of(place.folder, await deps.host.checkouts.paths(place.folder), deps.callerFolders?.(caller) ?? [], deps.shotFolders);
+        return AgentFiles.of(
+            place.folder,
+            await deps.host.checkouts.paths(place.folder).catch(ifInside([])),
+            deps.callerFolders?.(caller) ?? [],
+            deps.shotFolders
+        );
     };
 
     return {

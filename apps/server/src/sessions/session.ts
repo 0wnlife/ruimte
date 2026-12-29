@@ -9,8 +9,10 @@ import {
 } from '@ruimte/contracts';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { Terminal } from '@xterm/headless';
+import type { InsideTerminal } from '../environments/inside-starts.ts';
 import { shellName, type PtyAdapter, type PtyProcess } from '../pty/pty.ts';
 import { fitScreen } from './fit-screen.ts';
+import { cwdRewriter, type CwdRewriter } from './inside-cwd.ts';
 import { ScreenSerializer } from './screen-serializer.ts';
 import { openShellEditor } from './shell-editor.ts';
 import { ShellPrompt } from './shell-prompt.ts';
@@ -35,6 +37,11 @@ const SNAPSHOT_BUSY_PASSES = 2;
 const MAX_TYPED_LINE = 1000;
 export const START_LINE_ENV = 'RUIMTE_START_LINE';
 
+/* The variable a first line goes through when it is too long to type, which the shell has to start with; none for one that is typed. */
+export function startLineVariables(line: string | undefined): Record<string, string> {
+    return line !== undefined && Buffer.byteLength(line) > MAX_TYPED_LINE ? { [START_LINE_ENV]: line } : {};
+}
+
 export const RESTORED_TEXT = '[session restored, previous shell ended]';
 const RESTORED_MARKER = `\r\n\x1b[2m${RESTORED_TEXT}\x1b[0m\r\n`;
 
@@ -45,6 +52,9 @@ function dimmed(text: string): string {
         .map((line) => `\x1b[2m${line}\x1b[0m\r\n`)
         .join('');
 }
+
+/* What a session needs of a terminal inside an environment. */
+export type SessionInside = Pick<InsideTerminal, 'signal' | 'stop' | 'ended' | 'hostPath' | 'hostFile'>;
 
 interface SessionOptions {
     id: string;
@@ -66,6 +76,9 @@ interface SessionOptions {
     // Shown dimmed above the first prompt, for what the shell cannot tell on its own (the linked context).
     motd?: string;
     hookToken: string;
+    // Set for a session inside an environment, whose exec client passes no signal on: what reaches the process there. Its
+    // shell already has the `startLineVariables` of `command`, since `env` stays with the exec client.
+    inside?: SessionInside;
     deliver(clientId: string, data: string): void;
     /* A screen was taken for this client, so whatever it still holds back of this session's output is in it. */
     screenTaken(clientId: string): void;
@@ -137,13 +150,18 @@ export class Session {
     private flushTimer: ReturnType<typeof setTimeout> | null = null;
     private lastOutputAt: number | null = null;
     private killTimer: ReturnType<typeof setTimeout> | null = null;
+    private readonly inside: SessionInside | null;
+    private insideStop: Promise<unknown> = Promise.resolve();
     // Bytes of one UTF-8 character can straddle two PTY reads; the streaming decoder keeps the tail.
     private readonly decoder = new TextDecoder('utf-8', { fatal: false });
+    // The cwd a shell inside reports, rewritten to the folder here before the screen or a client reads it.
+    private readonly cwdRewriter: CwdRewriter | null;
 
     constructor(options: SessionOptions) {
         this.shell = shellName(options.shell);
         this.plainShell = ['sh', 'bash', 'zsh'].includes(this.shell) && options.args.every((arg) => ['-l', '-i'].includes(arg)) && !options.command;
         this.id = options.id;
+        this.inside = options.inside ?? null;
         this.cwd = options.cwd;
         this.cols = options.cols;
         this.rows = options.rows;
@@ -168,6 +186,8 @@ export class Session {
         this.terminal.unicode.activeVersion = '11';
         keepTerminalRows(this.terminal);
         this.serializer = new ScreenSerializer(this.terminal);
+        const inside = this.inside;
+        this.cwdRewriter = inside === null ? null : cwdRewriter((path) => inside.hostPath(path));
         this.outputCwd = trackTerminalCwd(this.terminal, process.platform);
         if (options.restoredScreen !== undefined) {
             this.terminal.write(options.restoredScreen + '\r\n\x1b]7;unknown\x07' + RESTORED_MARKER, () => {
@@ -182,7 +202,8 @@ export class Session {
         }
 
         const command = options.command;
-        const long = command !== undefined && Buffer.byteLength(command) > MAX_TYPED_LINE;
+        const lineVariables = startLineVariables(command);
+        const long = START_LINE_ENV in lineVariables;
         const editor = options.env.RUIMTE_ZLE_INTEGRATION === '1' ? openShellEditor(options.env, this.shellPrompt) : null;
         try {
             this.pty = options.adapter.spawn({
@@ -191,7 +212,7 @@ export class Session {
                 cwd: options.cwd,
                 cols: options.cols,
                 rows: options.rows,
-                env: long ? { ...options.env, [START_LINE_ENV]: command } : options.env
+                env: this.inside === null ? { ...options.env, ...lineVariables } : options.env
             });
         } catch (error) {
             this.shellPrompt.dispose();
@@ -205,6 +226,19 @@ export class Session {
             // The line waits in the tty until the shell reads input, however long its profile takes.
             this.pty.write(long ? `eval "$${START_LINE_ENV}"\n` : `${command}\n`);
         }
+    }
+
+    /* Whether this session runs inside an environment, where a transcript the host cannot see may still exist. */
+    get runsInside(): boolean {
+        return this.inside !== null;
+    }
+
+    /*
+     * The file here a transcript path from a hook names. A process inside holds the hook token and could name any file, so
+     * only one a mount shows counts.
+     */
+    transcriptFile(path: string): string | null {
+        return this.inside === null ? path : this.inside.hostFile(path);
     }
 
     get exited(): boolean {
@@ -426,9 +460,30 @@ export class Session {
     }
 
     signal(signal: 'SIGINT' | 'SIGTERM' | 'SIGKILL'): void {
-        if (!this.exited) {
-            this.pty.kill(signal);
+        if (this.exited) {
+            return;
         }
+        if (this.inside === null) {
+            this.pty.kill(signal);
+        } else if (signal === 'SIGKILL') {
+            this.stopInside('SIGKILL', { graceMs: 0 });
+        } else {
+            this.inside.signal(signal === 'SIGINT' ? 'INT' : 'TERM');
+        }
+    }
+
+    /* The program here is the only way in, so it goes last: once the process inside is gone, or could not be reached. */
+    private stopInside(then: 'SIGHUP' | 'SIGKILL', options?: { graceMs: number }): void {
+        const inside = this.inside;
+
+        if (inside === null) {
+            return;
+        }
+        this.insideStop = inside.stop(options).then(() => {
+            if (!this.exited) {
+                this.endPty(then);
+            }
+        });
     }
 
     kill(): void {
@@ -436,8 +491,22 @@ export class Session {
         if (this.exited) {
             return;
         }
-        this.pty.kill('SIGHUP');
-        if (this.killTimer === null) {
+        if (this.inside === null) {
+            this.endPty('SIGHUP');
+        } else {
+            this.inside.signal('HUP');
+            this.stopInside('SIGHUP');
+        }
+    }
+
+    async killSettled(): Promise<void> {
+        await this.insideStop;
+        await this.pty.killSettled();
+    }
+
+    private endPty(signal: 'SIGHUP' | 'SIGKILL'): void {
+        this.pty.kill(signal);
+        if (signal === 'SIGHUP' && this.killTimer === null) {
             this.killTimer = setTimeout(() => {
                 this.killTimer = null;
                 if (!this.exited) {
@@ -445,10 +514,6 @@ export class Session {
                 }
             }, KILL_ESCALATION_MS);
         }
-    }
-
-    killSettled(): Promise<void> {
-        return this.pty.killSettled();
     }
 
     dispose(): void {
@@ -564,7 +629,8 @@ export class Session {
     }
 
     private receive(bytes: Uint8Array): void {
-        const text = this.decoder.decode(bytes, { stream: true });
+        const decoded = this.decoder.decode(bytes, { stream: true });
+        const text = this.cwdRewriter === null ? decoded : this.cwdRewriter.take(decoded);
         if (text !== '') {
             this.append(text);
         }
@@ -575,6 +641,13 @@ export class Session {
             return;
         }
         this.exitCode = exitCode;
+        const held = this.cwdRewriter?.rest() ?? '';
+        if (held !== '') {
+            this.append(held);
+        }
+        if (this.inside !== null) {
+            this.insideStop = this.inside.ended();
+        }
         this.shellPrompt.dispose();
         this.changes += 1;
         this.clearTimers();

@@ -389,6 +389,13 @@ type Method<Api, Name extends keyof Api> = Api[Name] extends (...args: infer Arg
     ? (...args: Args) => Promise<Result<Returned<Value>>>
     : never;
 
+export interface TestEnvironmentTarget {
+    project: ProjectRef;
+    folder: string;
+    /** The account folders the machine asks to share, and where inside; none when absent. */
+    shares?: { host: string; inside: string }[];
+}
+
 export interface TestServer<Api> {
     /** Calls a method of `server/index.ts` as the client does: its arguments and answer cross as JSON, a throw answers `failed`. */
     call<Name extends keyof Api & string>(method: Name, ...args: Parameters<Method<Api, Name>>): ReturnType<Method<Api, Name>>;
@@ -409,6 +416,21 @@ export interface TestServer<Api> {
     logs: string[];
     /** An agent's call of a tool `defineAgentTool` named, by the id it gave, answered in text. */
     tool(id: string): { run(input?: object, context?: { caller?: string }): Promise<string> };
+    /**
+     * An environment of `defineEnvironment`, called as the machine calls it, its answers crossing as JSON. A throw rejects,
+     * where the machine shows it as `failed`. Without `environments.provide` the machine never lists it, and this throws.
+     */
+    environment(id: string): {
+        detect(target: TestEnvironmentTarget): Promise<boolean>;
+        status(target: TestEnvironmentTarget): Promise<{ state: string; detail?: string }>;
+        start(target: TestEnvironmentTarget): Promise<void>;
+        stop(target: TestEnvironmentTarget): Promise<void>;
+        restart(target: TestEnvironmentTarget): Promise<void>;
+        exec(target: TestEnvironmentTarget, options: { tty: boolean }): Promise<string[]>;
+        mounts(target: TestEnvironmentTarget): Promise<{ host: string; inside: string; as?: 'copy' | 'read-only' }[]>;
+        /** `network` as the machine reads it for this project, the function form answered. */
+        network(target: TestEnvironmentTarget): Promise<'isolated' | 'host'>;
+    };
     /** What an agent reads of a node of this type along a line. */
     nodeContext(nodeType: string, data: Json): Promise<{ text: string }[]>;
 }

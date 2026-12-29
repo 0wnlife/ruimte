@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { claudeProjectSlug, type BackendChange, type BackendLaunch } from '@adecore/agents/chat';
-import { createClaudeProvider, type ChatProvider, type ClaudeCodeRuntime, type CliDetection } from '@adecore/agents/providers';
+import { createClaudeProvider, type ChatProvider, type ClaudeCodeRuntime, type CliDetection, type LaunchDecorator } from '@adecore/agents/providers';
 import { claudeTranscriptRoot, type UsageRootPath } from '@adecore/agents/usage';
 import { withRuimteMcp } from '../ruimte-mcp.ts';
 import type { AnthropicClaudeApiService } from './anthropic-claude-api-service.ts';
@@ -10,6 +10,11 @@ import { cliMcpServers, readApiMcpConfigSync } from './api-mcp.ts';
 
 // The CLI's own configuration folder for these chats, so the person's sign-in, settings and sessions stay out.
 const CONFIG_FOLDER = 'claude-config';
+
+interface ClaudeApiProviderOptions {
+    // What the host adds to each launch; Ruimte's MCP server unless the daemon composes more on top.
+    readonly launch?: LaunchDecorator;
+}
 
 /* Where Claude Code keeps its sessions and transcripts for these chats, once the service is loaded. */
 export function claudeApiConfigDir(service: AnthropicClaudeApiService): string {
@@ -60,7 +65,11 @@ function withResumableSession(launch: BackendLaunch, threadsDir: string, configD
  * and the CLI is installed. The servers of `api-mcp.json` the CLI can load go along with Ruimte's own. `claude` is
  * the provider of Claude Code itself, whose command, capabilities and install steps these chats share.
  */
-export function createAnthropicClaudeApiProvider(service: AnthropicClaudeApiService, claude: ChatProvider): ChatProvider {
+export function createAnthropicClaudeApiProvider(
+    service: AnthropicClaudeApiService,
+    claude: ChatProvider,
+    options: ClaudeApiProviderOptions = {}
+): ChatProvider {
     // Only Claude Code itself offers a fork; a chat on a key never did.
     const { fork: _fork, ...capabilities } = claude.capabilities;
 
@@ -74,7 +83,7 @@ export function createAnthropicClaudeApiProvider(service: AnthropicClaudeApiServ
         ignoresProjectConfig: true,
         capabilities: { ...capabilities, terminal: false, hooks: false },
         subagentSource: 'claude-transcript',
-        launch: withRuimteMcp,
+        launch: options.launch ?? withRuimteMcp,
         ...(claude.install ? { install: claude.install } : {}),
         // Read only once a chat runs, by when the daemon loaded the service and its folder is known.
         get claudeCode(): ClaudeCodeRuntime {

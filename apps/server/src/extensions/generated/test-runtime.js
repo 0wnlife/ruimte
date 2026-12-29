@@ -6702,6 +6702,7 @@ class SendLimit {
   }
 }
 var SCHEDULE_NEEDS_CLOCK = "schedule needs the permission clock in manifest.json";
+var ENVIRONMENT_NEEDS_PERMISSION = "defineEnvironment needs the permission environments.provide in manifest.json";
 var UNITS = { s: 1000, m: 60000, h: 3600000 };
 var MIN_EVERY_MS = 1e4;
 var MAX_EVERY_MS = 2 ** 31 - 1;
@@ -6716,6 +6717,33 @@ function everyMs(every) {
 
 // apps/server/src/extensions/server-api.ts
 class MissingHandler extends Error {
+}
+async function runEnvironmentMethod(environment, method, args) {
+  const target = args[0];
+  switch (method) {
+    case "detect":
+      return await environment.detect?.(target) ?? false;
+    case "status":
+      return await environment.status(target);
+    case "start":
+      return await environment.start(target);
+    case "stop":
+      return await environment.stop(target);
+    case "restart":
+      if (environment.restart !== undefined) {
+        return await environment.restart(target);
+      }
+      await environment.stop(target);
+      return await environment.start(target);
+    case "exec":
+      return await environment.exec(target, args[1]);
+    case "mounts":
+      return await environment.mounts(target);
+    case "network":
+      return typeof environment.network === "function" ? await environment.network(target) : environment.network ?? "isolated";
+    default:
+      throw new MissingHandler(`No environment method ${method}`);
+  }
 }
 function mapResult(result, next) {
   return result.ok ? { ok: true, value: next(result.value) } : result;
@@ -6735,6 +6763,7 @@ function createServerApi(options) {
   const listeners = new Map;
   const tools = new Map;
   const nodeContexts = new Map;
+  const environments = new Map;
   const typed = (method, args) => ask(method, args);
   const server = {
     machine: {
@@ -6790,6 +6819,20 @@ function createServerApi(options) {
       tools.set(tool.id, tool);
       send({ type: "tool", name: tool.id, description: tool.description, parameters: tool.parameters ?? { type: "object", properties: {} } });
     },
+    defineEnvironment(environment) {
+      if (!permissions.has("environments.provide")) {
+        throw new Error(ENVIRONMENT_NEEDS_PERMISSION);
+      }
+      environments.set(environment.id, environment);
+      send({
+        type: "environment",
+        name: environment.id,
+        title: environment.title,
+        description: environment.description ?? "",
+        network: typeof environment.network === "function" ? "ask" : environment.network ?? "isolated",
+        joinsArguments: environment.joinsArguments === true
+      });
+    },
     schedule(task) {
       if (!permissions.has("clock")) {
         throw new Error(SCHEDULE_NEEDS_CLOCK);
@@ -6834,6 +6877,13 @@ function createServerApi(options) {
         throw new MissingHandler(`No tool ${name}`);
       }
       return tool.run(input, context);
+    },
+    runEnvironment(name, method, args) {
+      const environment = environments.get(name);
+      if (environment === undefined) {
+        throw new MissingHandler(`No environment ${name}`);
+      }
+      return runEnvironmentMethod(environment, method, args);
     },
     readNodeContext: (nodeType, data) => nodeContexts.get(nodeType)?.({ data }) ?? [],
     deliver(name, payload) {
@@ -7064,6 +7114,7 @@ class TestMachine {
   answers;
   subscriptions = new Set;
   tools = new Map;
+  environments = new Map;
   scheduled = [];
   sends;
   now = 0;
@@ -7129,11 +7180,20 @@ class TestMachine {
     const answer = await this.core.runTool(id, wire(input), { caller });
     return typeof answer === "string" ? answer : JSON.stringify(answer);
   }
+  async runEnvironment(id, method, args) {
+    if (this.environments.get(id) !== true) {
+      const missing = `No environment ${this.id}/${id}`;
+      throw new Error(this.environments.has(id) ? `${missing}. defineEnvironment needs the permission environments.provide in manifest.json` : missing);
+    }
+    return wire(await this.core.runEnvironment(id, method, wire(args)));
+  }
   said(message) {
     if (message.type === "emit") {
       this.emitted.push(message.payload === undefined ? { name: message.name } : { name: message.name, payload: wire(message.payload) });
     } else if (message.type === "tool") {
       this.tools.set(message.name, this.permissions.has("agents.tools"));
+    } else if (message.type === "environment") {
+      this.environments.set(message.name, this.permissions.has("environments.provide"));
     } else {
       const reason = eventRefusal(message.name, this.permissions);
       if (reason === null) {
@@ -7245,6 +7305,25 @@ async function createTestServer(options = {}) {
     languageServers: machine.languageServers,
     logs: machine.logs,
     tool: (id) => ({ run: (input = {}, context = {}) => machine.runTool(id, input, context.caller ?? "test") }),
+    environment: (id) => {
+      const call = (method, target, ...args) => machine.runEnvironment(id, method, [{ ...target, shares: target.shares ?? [] }, ...args]);
+      return {
+        detect: async (target) => await call("detect", target) === true,
+        status: async (target) => await call("status", target),
+        start: async (target) => {
+          await call("start", target);
+        },
+        stop: async (target) => {
+          await call("stop", target);
+        },
+        restart: async (target) => {
+          await call("restart", target);
+        },
+        exec: async (target, options) => await call("exec", target, options),
+        mounts: async (target) => await call("mounts", target),
+        network: async (target) => await call("network", target)
+      };
+    },
     nodeContext: async (nodeType, data) => wire(await machine.core.readNodeContext(nodeType, wire(data)))
   };
   machineStorageOf.set(server, {
@@ -9152,6 +9231,7 @@ var server = {
   emit: through("emit"),
   defineNodeContext: through("defineNodeContext"),
   defineAgentTool: through("defineAgentTool"),
+  defineEnvironment: through("defineEnvironment"),
   schedule: through("schedule"),
   defineLanguageServer: through("defineLanguageServer"),
   agents: forwarded2("agents"),

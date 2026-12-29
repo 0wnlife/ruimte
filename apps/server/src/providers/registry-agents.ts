@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { chmod, mkdir, readFile, readdir, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join, posix } from 'node:path';
 import { runProcess, type ProcessResult } from '@adecore/agents';
-import { agentDefaultCatalog, agentModel, createAcpProvider, type ChatProvider } from '@adecore/agents/providers';
+import { agentDefaultCatalog, agentModel, createAcpProvider, type ChatProvider, type LaunchDecorator } from '@adecore/agents/providers';
 import { SingleFlight } from '@adecore/utils/async';
 import { writeAtomic } from '@adecore/utils/fs';
 import type { AgentKind, RegistryAgent, RegistryCatalog } from '@ruimte/contracts';
@@ -13,10 +13,10 @@ import { extractArchive } from '../disk/archive.ts';
 import { downloadFile, type FileDownload } from '../disk/download.ts';
 import { sha256Of } from '../disk/hash.ts';
 import { errorText } from '../error-text.ts';
-import { withRuimteMcp } from '../ruimte-mcp.ts';
 import { acpCatalogStore } from './acp-catalog-store.ts';
 import { RUIMTE_ACP_CLIENT } from './acp-providers.ts';
 import type { AcpRegistry, RegistryDistribution, RegistryEntry } from './acp-registry.ts';
+import { MACHINE_PLACES, type ChatPlaces } from './chat-places.ts';
 import { throwOnFailure } from './cli-versions.ts';
 
 /* Downloads to the file and holds it to the checksum, where there is one, before anything unpacks it. */
@@ -70,6 +70,8 @@ interface RegistryAgentsOptions {
     run?: InstallRun;
     which?: (command: string) => string | null;
     platform?: NodeJS.Platform;
+    // Where chats run; on the machine without it.
+    places?: ChatPlaces;
 }
 
 const INSTALLED_FILE = 'installed.json';
@@ -133,6 +135,7 @@ export class RegistryAgents {
     private readonly run: InstallRun;
     private readonly which: (command: string) => string | null;
     private readonly platform: NodeJS.Platform;
+    private readonly launchDecorator: LaunchDecorator;
     private readonly agents = new Map<string, InstalledAgent>();
     private readonly installing = new SingleFlight<RegistryEntry>();
     private readonly failures = new Map<string, string>();
@@ -146,6 +149,7 @@ export class RegistryAgents {
         this.run = options.run ?? runInstall;
         this.which = options.which ?? ((command) => Bun.which(command));
         this.platform = options.platform ?? process.platform;
+        this.launchDecorator = (options.places ?? MACHINE_PLACES).ofProtocol;
     }
 
     /* Offers every agent installed before this start; one whose record or program is gone is left out. */
@@ -350,7 +354,7 @@ export class RegistryAgents {
             loginHint: `Sign in to ${agent.name} the way its own documentation says, then start the chat again.`,
             client: RUIMTE_ACP_CLIENT,
             forks: true,
-            launch: withRuimteMcp,
+            launch: this.launchDecorator,
             catalogStore: acpCatalogStore(this.home, agent.kind),
             // The record says what is installed; starting the agent to ask would run code a person never asked to run.
             detect: (path) => Promise.resolve({ installed: existsSync(path), version: agent.version })

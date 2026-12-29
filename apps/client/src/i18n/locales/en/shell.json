@@ -1001,6 +1001,10 @@
             "chatTextLarger": "Larger Chat Text",
             "chatTextSmaller": "Smaller Chat Text",
             "chatTextReset": "Default Chat Text Size",
+            "environmentChoose": "Environment: Choose…",
+            "environmentStart": "Environment: Start",
+            "environmentStop": "Environment: Stop",
+            "environmentRestart": "Environment: Restart",
             "captureRecord": "Take a screenshot or recording of Ruimte",
             "captureScreenshot": "Take a screenshot of Ruimte",
             "captureStop": "Stop recording"
@@ -1406,6 +1410,10 @@
         "chatTextLarger": "Larger Chat Text",
         "chatTextSmaller": "Smaller Chat Text",
         "chatTextReset": "Default Chat Text Size",
+        "environmentChoose": "Choose Environment…",
+        "environmentStart": "Start Environment",
+        "environmentStop": "Stop Environment",
+        "environmentRestart": "Restart Environment",
         "captureRecord": "Screenshot or Recording…",
         "captureScreenshot": "Take Screenshot…",
         "captureStop": "Stop Recording"
@@ -1605,6 +1613,26 @@
             "body_other": "{{extension}} asks to remove them."
         },
         "stopRun": "Stop {{title}}"
+    },
+    "environment": {
+        "title": "Environment",
+        "description": "Where new terminals and agents of this project run. Those that already run stay where they are.",
+        "use": "Use",
+        "using": "Switching…",
+        "loading": "Looking for environments…",
+        "listFailed": "The machine could not list its environments.",
+        "onMachine": "Run on this machine",
+        "onMachineDescription": "Terminals and agents start on the machine itself.",
+        "leaving": "Git runs on this machine again too, with the settings and hooks that are in the folder now. Check them if something in the environment may have changed them.",
+        "fits": "Fits this project. {{description}}",
+        "bindFailed": "The environment could not be chosen.",
+        "unsupported": "This machine has no environments.",
+        "failed": "The environment failed",
+        "controlFailed": {
+            "start": "The environment could not start",
+            "stop": "The environment could not stop",
+            "restart": "The environment could not restart"
+        }
     },
     "capture": {
         "rail": {

@@ -15,6 +15,7 @@ import {
     type WorktreeSize
 } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
+import { refuseStartInside } from '../disk/machine-start.ts';
 import { addAll } from './add-all.ts';
 import { GIT } from './bare-repository.ts';
 import { readCommit } from './log.ts';
@@ -213,6 +214,8 @@ async function readTreePatches(
     fileLimit: number,
     totalLimit: number
 ): Promise<Array<string | null> | null> {
+    const cwd = await refuseStartInside(top);
+
     try {
         const child = Bun.spawn(
             [
@@ -230,7 +233,7 @@ async function readTreePatches(
                 '--',
                 ...files.map((file) => `:(literal)${file.path}`)
             ],
-            { cwd: top, stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' }
+            { cwd, stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' }
         );
         const collecting =
             files.length === 1

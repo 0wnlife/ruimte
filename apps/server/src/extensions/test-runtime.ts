@@ -30,6 +30,7 @@ const server = {
     emit: through('emit'),
     defineNodeContext: through('defineNodeContext'),
     defineAgentTool: through('defineAgentTool'),
+    defineEnvironment: through('defineEnvironment'),
     schedule: through('schedule'),
     defineLanguageServer: through('defineLanguageServer'),
     agents: forwarded('agents'),
