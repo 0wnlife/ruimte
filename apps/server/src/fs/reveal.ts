@@ -1,8 +1,12 @@
 import { stat } from 'node:fs/promises';
 import { dirname, extname } from 'node:path';
 import { CodedError } from '@adecore/agents';
+import { shownPath, type FsRevealResult } from '@ruimte/contracts';
+import { orAbsent } from '../disk/fs-error.ts';
+import type { InsideCopies } from './inside-copies.ts';
+import { judgeRead, type InsidePlace } from './inside-place.ts';
 
-type RevealErrorCode = 'path-not-found' | 'reveal-failed';
+type RevealErrorCode = 'path-not-found' | 'reveal-failed' | 'reveal-inside-folder';
 
 class RevealError extends CodedError<RevealErrorCode> {}
 
@@ -35,4 +39,38 @@ export async function revealInFileManager(path: string): Promise<void> {
     } catch (e) {
         throw new RevealError('reveal-failed', e instanceof Error ? e.message : 'The file manager could not be started');
     }
+}
+
+/*
+ * `fs.reveal` for what exists only inside an environment, which the machine's file manager cannot see: the file is copied
+ * out to the machine (`InsideCopies`) and the copy is what opens, answered as `copy`. A folder has no copy that stands for
+ * it in a file manager, so it is copied only for `copyOnly`, and a client opens the files panel on it instead.
+ */
+export async function revealInside(
+    place: InsidePlace,
+    path: string,
+    copyOnly: boolean,
+    copies: Pick<InsideCopies, 'copy'>,
+    reveal: (path: string) => Promise<void> = revealInFileManager
+): Promise<FsRevealResult> {
+    const asked = await judgeRead(place, path);
+    const found = await orAbsent(place.fs.stat(asked));
+
+    if (found === null) {
+        throw new RevealError('path-not-found', `${shownPath(asked)} does not exist`);
+    }
+    if (found.kind === 'directory' && !copyOnly) {
+        throw new RevealError(
+            'reveal-inside-folder',
+            `${shownPath(asked)} is a folder inside an environment, which the file manager of this machine cannot open`
+        );
+    }
+
+    const copy = await copies.copy(place.fs, asked);
+
+    if (!copyOnly) {
+        await reveal(copy);
+    }
+
+    return { copy };
 }

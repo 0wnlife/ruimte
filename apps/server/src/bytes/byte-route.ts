@@ -54,6 +54,9 @@ export async function guardBytesRequest(request: Request, remoteAddress: string,
     return decision.ok ? null : new Response(decision.reason, { status: decision.status });
 }
 
+/* The bytes from `start` through `end`, both counted, read only when the response is: a file that is not on the machine's disk. */
+export type RangeBody = (start: number, end: number) => ReadableStream<Uint8Array>;
+
 /* The id a segment of a path spells; null for a malformed escape, which a route answers like any id it does not know. */
 export function decodedSegment(segment: string): string | null {
     try {
@@ -67,7 +70,7 @@ interface ServedFile {
     mime: string;
     size: number;
     /* The whole of it; a range is cut from this. */
-    body: Blob;
+    body: Blob | RangeBody;
 }
 
 interface ServedFileOptions {
@@ -122,14 +125,17 @@ export function bytesResponse(file: ServedFile, options: ServedFileOptions): Res
     if (options.range !== undefined) {
         headers['accept-ranges'] = 'bytes';
     }
+    const slice = (start: number, end: number): BodyInit => (typeof file.body === 'function' ? file.body(start, end) : file.body.slice(start, end + 1));
     if (options.range === undefined || options.range === null) {
-        return new Response(file.body, { headers });
+        return new Response(typeof file.body === 'function' ? file.body(0, file.size - 1) : file.body, {
+            headers: typeof file.body === 'function' ? { ...headers, 'content-length': `${file.size}` } : headers
+        });
     }
     if (options.range === 'unsatisfiable') {
         return new Response('Range not satisfiable', { status: 416, headers: { 'accept-ranges': 'bytes', 'content-range': `bytes */${file.size}` } });
     }
     const { start, end } = options.range;
-    return new Response(file.body.slice(start, end + 1), {
+    return new Response(slice(start, end), {
         status: 206,
         headers: { ...headers, 'content-range': `bytes ${start}-${end}/${file.size}`, 'content-length': `${end - start + 1}` }
     });

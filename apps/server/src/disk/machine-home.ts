@@ -6,10 +6,11 @@ import { isNotFound } from '@adecore/utils/errors';
 import { isBelow, isWithin } from '@adecore/utils/path';
 import { homeFolder } from '@ruimte/service/home';
 import { isChatVisualsPath, openHomeFolders } from './agent-folders.ts';
+import { readInsideOnly } from './inside-path.ts';
 import { toPosix } from './posix-path.ts';
 import { realOfNearest, realOrSelf } from './real-path.ts';
 
-export class MachineHomeError extends CodedError<'machine-state'> {}
+export class MachineHomeError extends CodedError<'machine-state' | 'only-inside'> {}
 
 /*
  * What under `$RUIMTE_HOME` is not open (`openHomeFolders`, a chat's visuals) is the machine's: its key
@@ -70,6 +71,9 @@ export function holdsMachineHome(policy: MachineHomePolicy, folder: string): boo
  * owner, so nothing it asks for by path may hand it what only the local secret grants. A path is
  * judged by its name and by where it really leads, so neither a symlink nor another spelling on a
  * case-insensitive volume walks around it.
+ *
+ * It refuses a path that exists only inside an environment as well: whoever asks here is about to use the path on the
+ * machine, where it leads to nothing, so a request that knows how to reach inside does so before it asks.
  */
 export class MachineHome {
     private readonly home: string;
@@ -122,6 +126,12 @@ export class MachineHome {
 
     private async judge(path: string, refused: (policy: MachineHomePolicy, path: string) => boolean): Promise<void> {
         const lexical = resolve(path);
+        const only = readInsideOnly(lexical);
+
+        if (only !== null) {
+            throw new MachineHomeError('only-inside', `${only.path} exists only inside an environment, where this does not work yet`);
+        }
+
         const [policy, real] = await Promise.all([this.policy(), realOfNearest(lexical)]);
 
         if (refused(policy, lexical) || refused(policy, real)) {

@@ -5,7 +5,9 @@ import { CodedError } from '@adecore/agents';
 import { fileExists } from '@adecore/utils/fs';
 import { PROJECT_DIR, type FsBrowseResult } from '@ruimte/contracts';
 import { isDirectory } from '../disk/is-directory.ts';
+import type { FsKind } from '../disk/project-fs.ts';
 import { PROJECT_FILE } from '../projects/project-files.ts';
+import { judgeRead, type InsidePlace } from './inside-place.ts';
 import { classifyEntry } from './visibility.ts';
 
 type BrowseErrorCode = 'cwd-required' | 'windows-path';
@@ -52,7 +54,12 @@ export function resolveBrowsePath(partialPath: string, cwd: string | undefined, 
     return isAbsolute(trimmed) ? resolve(trimmed) : resolve(cwd ?? home, trimmed);
 }
 
-export function browseTarget(partialPath: string, cwd: string | undefined, options: BrowseOptions = {}): { parentPath: string; typedName: string } {
+interface BrowseTarget {
+    parentPath: string;
+    typedName: string;
+}
+
+export function browseTarget(partialPath: string, cwd: string | undefined, options: BrowseOptions = {}): BrowseTarget {
     const trimmed = partialPath.trim();
     const target = resolveBrowsePath(trimmed, cwd, options);
     const wholeDirectory = endsWithSeparator(trimmed) || trimmed === '~' || trimmed === '.' || trimmed === '..';
@@ -72,16 +79,45 @@ export function browseTarget(partialPath: string, cwd: string | undefined, optio
  * hidden or a link too, since a client offers to create a name that is not in the list.
  */
 export async function browseDirectories(partialPath: string, cwd: string | undefined, options: BrowseOptions = {}): Promise<FsBrowseResult> {
-    const { parentPath, typedName } = browseTarget(partialPath, cwd, options);
-    let names: Array<{ name: string; isDirectory: boolean }>;
+    return await completeFolder(browseTarget(partialPath, cwd, options), MACHINE_FOLDERS, options.hidden === true);
+}
+
+/* The same for a folder that exists only inside an environment, held to the project's own folders there. */
+export async function browseInside(place: InsidePlace, target: BrowseTarget, options: Pick<BrowseOptions, 'hidden'> = {}): Promise<FsBrowseResult> {
+    const { fs } = place;
+    const kindOf = async (path: string): Promise<FsKind | null> => (await fs.stat(path).catch(() => null))?.kind ?? null;
+    const folders: FolderReader = {
+        names: async (folder) => (await fs.names(folder)).map(({ name, kind }) => ({ name, isDirectory: kind === 'directory' })),
+        isDirectory: async (path) => (await kindOf(path)) === 'directory',
+        isFile: async (path) => (await kindOf(path)) === 'file'
+    };
+
+    return await completeFolder({ ...target, parentPath: await judgeRead(place, target.parentPath) }, folders, options.hidden === true);
+}
+
+/* What completing a path asks of the file system it is in. */
+interface FolderReader {
+    names(folder: string): Promise<Array<{ name: string; isDirectory: boolean }>>;
+    isDirectory(path: string): Promise<boolean>;
+    isFile(path: string): Promise<boolean>;
+}
+
+const MACHINE_FOLDERS: FolderReader = {
+    names: async (folder) => (await readdir(folder, { withFileTypes: true })).map((entry) => ({ name: entry.name, isDirectory: entry.isDirectory() })),
+    isDirectory,
+    isFile: fileExists
+};
+
+async function completeFolder({ parentPath, typedName }: BrowseTarget, folders: FolderReader, hidden: boolean): Promise<FsBrowseResult> {
+    let names: Awaited<ReturnType<FolderReader['names']>>;
     try {
-        names = (await readdir(parentPath, { withFileTypes: true })).map((entry) => ({ name: entry.name, isDirectory: entry.isDirectory() }));
+        names = await folders.names(parentPath);
     } catch {
-        return { parentPath: trimTrailing(parentPath), entries: [], exists: await isDirectory(parentPath) };
+        return { parentPath: trimTrailing(parentPath), entries: [], exists: await folders.isDirectory(parentPath) };
     }
     const prefix = typedName.toLowerCase();
-    const showHidden = options.hidden === true || prefix.startsWith('.');
-    const typedInFull = names.some((entry) => entry.name === typedName) && (await isDirectory(join(parentPath, typedName)));
+    const showHidden = hidden || prefix.startsWith('.');
+    const typedInFull = names.some((entry) => entry.name === typedName) && (await folders.isDirectory(join(parentPath, typedName)));
     const matches = names
         .filter((entry) =>
             typedInFull && entry.name === typedName
@@ -92,7 +128,7 @@ export async function browseDirectories(partialPath: string, cwd: string | undef
     const entries = await Promise.all(
         matches.map(async (entry) => {
             const fullPath = join(parentPath, entry.name);
-            return { name: entry.name, fullPath, hasCanvas: await fileExists(join(fullPath, PROJECT_DIR, PROJECT_FILE)) };
+            return { name: entry.name, fullPath, hasCanvas: await folders.isFile(join(fullPath, PROJECT_DIR, PROJECT_FILE)) };
         })
     );
     return { parentPath: trimTrailing(parentPath), entries, exists: true };

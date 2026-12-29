@@ -10,7 +10,7 @@ import { classifyEntry, isBuildOutput } from './visibility.ts';
 
 type ListErrorCode = 'not-found' | 'not-a-directory' | 'not-readable';
 
-class ListError extends CodedError<ListErrorCode> {}
+export class ListError extends CodedError<ListErrorCode> {}
 
 /*
  * Only a folder that is not there is `not-found`: ENOENT, or ENOTDIR when a part of the path is a file,

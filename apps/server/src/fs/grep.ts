@@ -1,19 +1,12 @@
 import { CodedError } from '@adecore/agents';
-import { cancellableTimeout } from '@adecore/utils/async';
 import { clipText, FS_GREP_MAX_RESULTS, PROJECT_DIR, type FsGrepMatch, type FsGrepResult } from '@ruimte/contracts';
 import { holdsMachineHome, NO_MACHINE_HOME, type MachineHomePolicy } from '../disk/machine-home.ts';
 import { escapeRegExp } from '../escape-reg-exp.ts';
 import { isBelowGit } from '../git/repository-roots.ts';
-import { COMPILED } from '../version.ts';
-import { contextOf, lineReader, MAX_FILE_BYTES, MAX_LINE_LENGTH, type GrepWorkerMessage, type GrepWorkerRequest } from './grep-lines.ts';
+import { contextOf, lineReader, MAX_FILE_BYTES, MAX_LINE_LENGTH } from './grep-lines.ts';
+import { GrepThread, type GrepBudget } from './grep-thread.ts';
 import { listSearchableFiles } from './search.ts';
 import { isOpenName, readSearchable, searchRoot, type SearchRoot } from './searchable.ts';
-
-// Past this the search without ripgrep answers with what it found so far.
-const JS_BUDGET_MS = 10_000;
-
-// `scripts/compile.ts` bundles the worker as an entry point of its own, which a binary finds by its place under `src`.
-const WORKER_URL = COMPILED ? './fs/grep-worker.ts' : new URL('./grep-worker.ts', import.meta.url).href;
 
 // A word character as ripgrep's Unicode `\w` has it, which JavaScript's `\b` only knows for ASCII.
 const WORD = '[\\p{Alphabetic}\\p{M}\\p{Nd}\\p{Pc}\\p{Join_Control}]';
@@ -23,15 +16,15 @@ export interface GrepOptions {
     caseSensitive?: boolean;
     wholeWord?: boolean;
     limit?: number;
-    /* Starts the clock of the search without ripgrep: `stop` ends it, and what this returns cancels the clock. */
-    budget?: (stop: () => void) => () => void;
+    /* The clock of the search without ripgrep. */
+    budget?: GrepBudget;
     /* The machine's own state, which no name, line or context of a result may come from. */
     policy?: MachineHomePolicy;
 }
 
 type GrepErrorCode = 'invalid-query';
 
-class GrepError extends CodedError<GrepErrorCode> {}
+export class GrepError extends CodedError<GrepErrorCode> {}
 
 function invalidQuery(): GrepError {
     return new GrepError('invalid-query', 'That is not a valid search pattern');
@@ -104,6 +97,20 @@ interface CollectedFile {
     hits: Collected[];
 }
 
+/* The flags both searches with ripgrep read a query by, on the machine and inside an environment. */
+export function ripgrepFlags(options: GrepOptions, inRepository: boolean): string[] {
+    return [
+        // Lookaround and backreferences need PCRE2, which `auto` picks only for a pattern that does.
+        ...(options.regex ? ['--engine=auto'] : ['--fixed-strings']),
+        options.caseSensitive ? '--case-sensitive' : '--ignore-case',
+        ...(options.wholeWord ? ['--word-regexp'] : []),
+        `--max-filesize=${MAX_FILE_BYTES}`,
+        // In a repository a dot name is part of the project, as in the file list the search without ripgrep walks.
+        ...(inRepository ? ['--hidden', '--glob=!.git', `--glob=!${PROJECT_DIR}`] : []),
+        '--no-messages'
+    ];
+}
+
 /*
  * Ripgrep's JSON stream, one event per line: `begin` opens a file, `match` carries a hit, `end`
  * closes it. The walk stops at the limit and the process is killed where it stands. Ripgrep only says
@@ -119,15 +126,8 @@ async function searchWithRipgrep(
     const args = [
         binary,
         '--json',
-        // Lookaround and backreferences need PCRE2, which `auto` picks only for a pattern that does.
-        ...(options.regex ? ['--engine=auto'] : ['--fixed-strings']),
-        options.caseSensitive ? '--case-sensitive' : '--ignore-case',
-        ...(options.wholeWord ? ['--word-regexp'] : []),
-        `--max-filesize=${MAX_FILE_BYTES}`,
         `--max-count=${limit}`,
-        // In a repository a dot name is part of the project, as in the file list the search without ripgrep walks.
-        ...((await isBelowGit(cwd)) ? ['--hidden', '--glob=!.git', `--glob=!${PROJECT_DIR}`] : []),
-        '--no-messages',
+        ...ripgrepFlags(options, await isBelowGit(cwd)),
         '--',
         query,
         // The directory spelled out, so ripgrep never falls back to reading the query from stdin.
@@ -233,10 +233,6 @@ async function confirmed(root: SearchRoot, files: CollectedFile[]): Promise<FsGr
     return matches;
 }
 
-function startBudget(stop: () => void): () => void {
-    return cancellableTimeout(JS_BUDGET_MS, stop);
-}
-
 /* The same search without ripgrep: over the file list `fs.search` already keeps, on a worker that
    is terminated when its time is up. Slower on a large tree, and the only way a machine without the
    binary searches at all. */
@@ -246,38 +242,13 @@ async function searchInJs(root: SearchRoot, query: string, options: GrepOptions,
     const walkTruncated = listed.truncated;
     const paths = listed.files.filter((path) => !path.split('/').includes(PROJECT_DIR) && isOpenName(root, path));
     const matches: FsGrepMatch[] = [];
-    const worker = new Worker(WORKER_URL);
-    return new Promise<FsGrepResult>((resolve, reject) => {
-        let settled = false;
-        let cancel = (): void => undefined;
-        const settle = (outcome: () => void): void => {
-            if (settled) {
-                return;
-            }
-            settled = true;
-            cancel();
-            worker.terminate();
-            outcome();
-        };
-        const answer = (truncated: boolean): void => {
-            const result = grepResult(matches.slice(0, limit), truncated || walkTruncated);
-            settle(() => resolve(result));
-        };
-        worker.onmessage = (event: MessageEvent<GrepWorkerMessage>) => {
-            const message = event.data;
-            if (message.kind === 'file') {
-                matches.push(...message.matches);
-            } else if (message.kind === 'done') {
-                answer(message.truncated);
-            } else {
-                settle(() => reject(new Error(message.message)));
-            }
-        };
-        worker.onerror = (event) => settle(() => reject(new Error(event.message)));
-        worker.postMessage({ root, paths, source: pattern.source, flags: pattern.flags, limit } satisfies GrepWorkerRequest);
-        // A pattern that backtracks without end never yields, so only terminating its thread stops it.
-        cancel = (options.budget ?? startBudget)(() => answer(true));
-    });
+    const thread = new GrepThread(pattern, options.budget);
+    try {
+        const end = await thread.search({ kind: 'files', root, paths }, limit, (found) => matches.push(...found));
+        return grepResult(matches.slice(0, limit), end !== 'searched' || walkTruncated);
+    } finally {
+        thread.end();
+    }
 }
 
 /*
@@ -312,6 +283,6 @@ export async function grepFiles(cwd: string, query: string, options: GrepOptions
     return grepResult(await confirmed(root, found.files), found.truncated);
 }
 
-function grepResult(matches: FsGrepMatch[], truncated: boolean): FsGrepResult {
+export function grepResult(matches: FsGrepMatch[], truncated: boolean): FsGrepResult {
     return { matches, files: new Set(matches.map((match) => match.path)).size, truncated };
 }

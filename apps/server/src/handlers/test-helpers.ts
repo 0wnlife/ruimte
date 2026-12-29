@@ -2,8 +2,12 @@ import type { ServerFrame } from '@ruimte/contracts';
 import type { ByteSources } from '../bytes/read-bytes.ts';
 import { hostFs } from '../disk/host-fs.ts';
 import type { Dispatcher } from '../dispatcher.ts';
+import { InsideCopies } from '../fs/inside-copies.ts';
+import type { InsidePlaces } from '../fs/inside-place.ts';
+import { InsideWatcher } from '../fs/inside-watch.ts';
 import type { LanguageHost } from '../language/host.ts';
 import type { ClientAccess } from '../wire.ts';
+import type { InsideFiles } from './fs.ts';
 import type { GitDeps } from './git.ts';
 import type { SessionDeps } from './session.ts';
 
@@ -24,6 +28,13 @@ export const HOME_WITHOUT_STATE: GitDeps['machineHome'] = {
     refuseHolding: async () => undefined,
     stateWithin: async () => []
 };
+
+/* A machine whose projects all run on it, so no path exists only inside an environment. */
+export const NOTHING_INSIDE: InsidePlaces = { placeOf: async () => null, heldPlaceOf: async () => null };
+
+export function noInsideFiles(): InsideFiles {
+    return { places: NOTHING_INSIDE, watcher: new InsideWatcher(), copies: new InsideCopies() };
+}
 
 /* The git handlers over what a test names; a service it names nothing for fails the test that reaches it. */
 export function gitDepsWith(overrides: Partial<GitDeps> = {}): GitDeps {
