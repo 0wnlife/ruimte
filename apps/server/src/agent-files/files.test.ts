@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fakeInsideProject, type FakeInsideProject } from '../fs/inside-lookup-test-helpers.ts';
@@ -85,6 +85,52 @@ test('a temp file an agent names inside is not the one this machine has under th
 
     app.stop();
     expect(await textOf(shot)).toBe('of the machine');
+});
+
+test.skipIf(process.platform === 'win32')('a link in the project leads an agent inside to no temp file of this machine', async () => {
+    const shot = join(root, 'temp', 'shot.txt');
+    await mkdir(join(root, 'temp'));
+    await writeFile(shot, 'of the machine');
+    await symlink(shot, join(root, 'app', 'link.txt'));
+
+    for (const path of ['link.txt', '/workspaces/app/link.txt', join(root, 'app', 'link.txt'), '../temp/shot.txt']) {
+        await expect(files.read(path, Buffer.alloc(8))).rejects.toMatchObject({ code: expect.stringMatching(/^(bad-path|path-outside)$/) });
+    }
+
+    app.stop();
+    expect(await textOf('link.txt')).toBe('of the machine');
+    expect(await textOf('../temp/shot.txt')).toBe('of the machine');
+});
+
+test('a relative path that leaves the project folder is the file there inside', async () => {
+    await writeFile(join(root, 'notes.md'), 'beside it on the machine');
+
+    expect(await textOf('../app.worktrees/fix/shot.txt')).toBe('only inside');
+    await expect(files.read('../notes.md', Buffer.alloc(8))).rejects.toMatchObject({ code: 'path-outside' });
+
+    app.refuse('Box is stopped');
+    await expect(files.read('../notes.md', Buffer.alloc(8))).rejects.toMatchObject({ code: 'environment-not-ready' });
+});
+
+test('a link inside to a file of the project is read on this machine, and never copied', async () => {
+    app.guest.seed({ '/workspaces/app/notes.md': 'on the machine' }).link('/workspaces/app.worktrees/fix/link.md', '/workspaces/app/notes.md');
+
+    const opened = await files.open('/workspaces/app.worktrees/fix/link.md');
+
+    try {
+        expect(opened.path).toBe(join(root, 'app', 'notes.md'));
+    } finally {
+        await opened.handle.close();
+    }
+});
+
+test("the machine's own state in the project is not handed over through a link inside", async () => {
+    app.guest.seed({ '/workspaces/app/no-home/local.key': 'the secret' }).link('/workspaces/app.worktrees/fix/link', '/workspaces/app');
+    await mkdir(join(root, 'app', 'no-home'));
+    await writeFile(join(root, 'app', 'no-home', 'local.key'), 'the secret');
+
+    await expect(files.open('/workspaces/app.worktrees/fix/link/no-home/local.key')).rejects.toMatchObject({ code: 'machine-state' });
+    await expect(files.open('/workspaces/app.worktrees/fix/link')).rejects.toMatchObject({ code: 'bad-path' });
 });
 
 test('a file is refused with why its environment cannot be asked, not as one that is not there', async () => {

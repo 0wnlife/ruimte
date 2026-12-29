@@ -45,11 +45,15 @@ export interface InsidePlacesDeps {
 }
 
 /*
- * What a path stands for that a process of a project names. Inside its environment an absolute path is one of there, so
- * the machine's file of the same name is another one, and while nobody can say what it is there, neither can it stand in.
+ * What a path stands for that a process of a project names. Inside its environment an absolute path is one of there, and
+ * so is a relative one that leaves the folder it starts from, so the machine's file of the same name is another one, and
+ * while nobody can say what it is there, neither can it stand in.
  */
 export type NamedPath =
-    /* As written: a relative path, one that says itself that it exists only inside, or one of a project that runs on the machine. */
+    /*
+     * As written: a relative path that stays in the project or the folder it starts from, one that says itself that it exists
+     * only inside, or one of a project that runs on the machine.
+     */
     | { kind: 'here' }
     /* How the path inside goes by here; null for one this machine cannot spell. */
     | { kind: 'inside'; path: string | null }
@@ -69,8 +73,10 @@ export interface InsidePlaces {
      * holds. `within` is the folder the request keeps to, past every link.
      */
     heldPlaceOf(clientId: string, path: string, within?: string): Promise<InsidePlace | null>;
-    /* What a path stands for that a process of the project in `folder` names. */
-    nameOf(folder: string, path: string): NamedPath;
+    /* What a path stands for that a process of the project in `folder` names, a relative one from `cwd`, the project's folder without it. */
+    nameOf(folder: string, path: string, cwd?: string): NamedPath;
+    /* Whether the project in `folder` runs inside an environment, also while that is not ready. */
+    runsInside(folder: string): boolean;
     /* Where the worktrees of the project in `folder` go that exist only inside. */
     rootsOf(folder: string): readonly string[];
 }
@@ -100,6 +106,14 @@ export function insidePlaces({ work, folderOf, projectOfFolder, holdersOf, home 
         return { projectId, fs: lookup.fs, roots: rootsOf(projectId), folder, within: null, home };
     };
 
+    /* What the project in a folder of the machine runs in now, or null for one that runs on the machine. */
+    const insideOf = (folder: string): FsLookup | null => {
+        const projectId = projectOfFolder(folder);
+        const lookup = projectId === null ? null : work.now(projectId);
+
+        return lookup?.kind === 'ready' && lookup.fs.place.kind === 'machine' ? null : lookup;
+    };
+
     return {
         ownPathOf: async (path) => {
             const projectId = readInsideOnly(path) === null ? null : work.ownerOf(path);
@@ -117,27 +131,45 @@ export function insidePlaces({ work, folderOf, projectOfFolder, holdersOf, home 
 
             return place === null || within === undefined ? place : await keptWithin(place, within);
         },
-        nameOf: (folder, path) => {
-            const projectId = projectOfFolder(folder);
+        nameOf: (folder, path, cwd = folder) => {
+            const lookup = insideOf(folder);
 
-            if (projectId === null || !posix.isAbsolute(path) || readInsideOnly(path) !== null) {
+            if (lookup === null || (posix.isAbsolute(path) ? readInsideOnly(path) !== null : staysIn([folder, cwd], path, cwd))) {
                 return { kind: 'here' };
             }
-
-            const lookup = work.now(projectId);
-
             if (lookup.kind === 'not-ready') {
                 return lookup;
             }
 
-            return lookup.fs.place.kind === 'machine' ? { kind: 'here' } : { kind: 'inside', path: namedHere(lookup.fs, posix.normalize(path)) };
+            const named = posix.isAbsolute(path) ? posix.normalize(path) : programPath(lookup.fs, cwd, path);
+
+            return { kind: 'inside', path: named === null ? null : namedHere(lookup.fs, named) };
         },
+        runsInside: (folder) => insideOf(folder) !== null,
         rootsOf: (folder) => {
             const projectId = projectOfFolder(folder);
 
             return projectId === null ? [] : rootsOf(projectId);
         }
     };
+}
+
+/* Whether a path written from `cwd` needs no environment to say what it is: it stays in one of these folders, or is no path of a program inside. */
+function staysIn(folders: readonly string[], path: string, cwd: string): boolean {
+    return isAbsolute(path) || folders.some((folder) => isWithin(folder, resolve(cwd, path)));
+}
+
+/* A relative path as a program that stands in `cwd` means it inside; null when nothing inside shows that folder. */
+function programPath(fs: ProjectFs, cwd: string, path: string): string | null {
+    try {
+        return posix.resolve(fs.toProgram(cwd), toPosix(path));
+    } catch (e) {
+        if (e instanceof ProjectFsError) {
+            return null;
+        }
+
+        throw e;
+    }
 }
 
 /* How a path its programs name goes by here; null for one with a name this machine cannot spell. */

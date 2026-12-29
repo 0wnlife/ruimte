@@ -125,6 +125,18 @@ describe('a folder that exists only inside an environment', () => {
         expect(await checkPath(join(root, 'other'), elsewhere, noWorktrees)).toBe(elsewhere);
     });
 
+    test('a relative path that leaves the project folder is the file there inside, not the one beside it here', async () => {
+        await writeFile(join(root, 'notes.md'), 'of the machine');
+        await expect(checkPath(project, '../notes.md', noWorktrees)).rejects.toMatchObject({ code: 'bad-path' });
+        expect(await checkPath(project, '../app.worktrees/fix/prompt.md', noWorktrees)).toBe(app.at(`${FIX}/prompt.md`));
+        expect(await checkCwd(project, '../app.worktrees/fix', noWorktrees)).toBe(app.at(FIX));
+        // A project of the machine keeps the one beside it.
+        expect(await checkPath(join(root, 'other'), '../notes.md', noWorktrees)).toBe(join(root, 'notes.md'));
+
+        app.refuse('Box is stopped');
+        await expect(checkPath(project, '../notes.md', noWorktrees)).rejects.toMatchObject({ code: 'environment-not-ready' });
+    });
+
     test('a path that only the environment could tell is refused with why it cannot be asked', async () => {
         app.refuse('Box is stopped');
 

@@ -232,9 +232,12 @@ export class DeviceDriver {
         }
     }
 
-    /* Where beside the project an agent may hand a device a file from: its chat's own folders and the system's temporary ones. */
-    pathFolders(caller: string): string[] {
-        return [...chatFolders(this.home, caller), ...this.tempFolders];
+    /*
+     * Where beside the project an agent may hand a device a file from: its chat's own folders and the system's temporary ones.
+     * One that works inside an environment has a temp folder of its own there, so this machine's is none of them.
+     */
+    pathFolders(caller: string, { inside }: { inside: boolean }): string[] {
+        return [...chatFolders(this.home, caller), ...(inside ? [] : this.tempFolders)];
     }
 
     find(reference: DeviceReference): Promise<DeviceInfo | null> {
