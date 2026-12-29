@@ -111,6 +111,26 @@ afterEach(() => {
 });
 
 describe('a project that lives inside an instance', () => {
+    test('a project that comes back to an instance has what that shows count again, and says so once', async () => {
+        const mounts = () => Promise.resolve([{ host: '/no/such/shown', inside: '/shown' }]);
+        withProviders(provider(state, { mounts, network: () => Promise.resolve('host') }));
+        await environments.status('in1');
+        environments.projectsChanged();
+        const grew: (string[] | null)[] = [];
+        environments.onInsideGrew(() => grew.push(environments.insideFolders()));
+
+        environments.projectsChanged();
+        const living = located;
+        located = [];
+        environments.projectsChanged();
+        expect([environments.insideFolders(), grew]).toEqual([[], []]);
+
+        located = living;
+        environments.projectsChanged();
+        environments.projectsChanged();
+        expect(grew).toEqual([['/no/such/shown']]);
+    });
+
     test('what its instance shows of this machine counts as written inside, right after a restart too, and its own path does not', async () => {
         const root = await realpath(await mkdtemp(join(tmpdir(), 'ruimte-instance-mounts-')));
 

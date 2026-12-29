@@ -66,7 +66,7 @@ One module holds the question whether a program may start here, `disk/machine-st
 
 The question reads files and starts nothing. While no process inside can write a folder here it costs nothing. `refuseStartInside` answers with the real folder it judged, and the program starts in that one, never in the path as asked. The reason names the folder that can be written, which may be one of another project.
 
-A program that already runs when a project is bound was started before anything inside could write there. `Environments.onInsideGrew` says that a project was bound or an environment shows a folder more, for whoever keeps a program that goes on reading the folder; the language servers stop on it.
+A program that already runs when a project is bound was started before anything inside could write there. `Environments.onInsideGrew` says that a project was bound, that an environment shows a folder more or that a project came to live in an instance that shows one (`projectsChanged`, called on every change of the registry), for whoever keeps a program that goes on reading the folder; the language servers stop on it.
 
 | What | For a bound project | While its environment is not ready |
 | --- | --- | --- |

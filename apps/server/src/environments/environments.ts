@@ -119,6 +119,8 @@ export class Environments implements InstanceHost {
     // Why a unit is not ready, for the reason a refused start gives.
     private readonly failures = new Map<PlaceKey, string>();
     private readonly growthListeners = new Set<() => void>();
+    // What `insideFolders` answered when the projects last changed.
+    private counted: ReadonlySet<string> = new Set();
     private readonly endings: (() => void)[] = [];
     private source: EnvironmentProviders | null = null;
 
@@ -474,7 +476,21 @@ export class Environments implements InstanceHost {
         });
     }
 
-    /* Whenever a project is bound or its environment shows another folder, for whoever keeps a program running in one of them. */
+    /*
+     * The projects of this machine are others than before, or lie elsewhere. One that came to live in an instance makes what
+     * that shows count, also when the instance is ready already and tells nothing new, and a bound one may have another folder.
+     */
+    projectsChanged(): void {
+        const before = this.counted;
+        const folders = this.insideFolders();
+
+        this.counted = new Set(folders ?? []);
+        if (folders?.some((folder) => !before.has(folder)) === true) {
+            this.insideGrew();
+        }
+    }
+
+    /* Whenever a folder of this machine more can be written inside, for whoever keeps a program running in one of them. */
     onInsideGrew(listener: () => void): () => void {
         this.growthListeners.add(listener);
 
