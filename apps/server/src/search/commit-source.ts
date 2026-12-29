@@ -1,4 +1,5 @@
 import type { GitRepo, ProjectSearchHit, ProjectSearchResult } from '@ruimte/contracts';
+import { RunsInsideError } from '../disk/machine-start.ts';
 import { FIELD, GitError, readGit } from '../git/run.ts';
 import { mapLimited } from '../map-limited.ts';
 import type { SearchSource, SourceFound, SourceSearch } from './project-search.ts';
@@ -50,8 +51,8 @@ export class CommitSource implements SearchSource {
 
             try {
                 return await this.inRepo(path, query, limit);
-            } catch {
-                failed.push({ title: label, reason: 'The commits could not be read' });
+            } catch (e) {
+                failed.push({ title: label, reason: e instanceof RunsInsideError ? e.message : 'The commits could not be read' });
 
                 return { hits: [], more: false };
             }

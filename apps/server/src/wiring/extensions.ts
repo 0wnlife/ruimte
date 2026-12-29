@@ -45,7 +45,8 @@ export function wireExtensions(home: string, later: ExtensionsLater): Extensions
         return folder;
     };
     const asks: ExtensionAsks = {
-        'agents.run': (options: { prompt: string; context?: string[]; provider?: string }) => runExtensionPrompt(later.providers().providers, options),
+        'agents.run': (options: { prompt: string; context?: string[]; provider?: string }) =>
+            runExtensionPrompt(later.providers().providers, options, (folder) => later.agents().oneShot.cwdFor(folder)),
         'chats.send': async (chatId: string, text: string) => {
             await later.agents().chats.send(chatId, text);
         },
@@ -102,6 +103,7 @@ export function wireExtensions(home: string, later: ExtensionsLater): Extensions
             folderOf: (projectId) => index().folderOf(projectId),
             readSource: async (source, projectId) => (await later.agents().context.answerSource('extension', source, null, null, projectId)).text ?? '',
             providers: later.providers().providers,
+            cwdFor: (folder) => later.agents().oneShot.cwdFor(folder),
             databaseQuery: async (projectId, connection, sql) => {
                 const folder = folderOfProject(projectId);
                 const { result } = await later

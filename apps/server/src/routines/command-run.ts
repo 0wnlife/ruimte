@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { refuseStartInside } from '../disk/machine-start.ts';
 import type { CommandResult } from './routines.ts';
 
 /*
@@ -16,8 +17,10 @@ export function shellCall(command: string, platform: NodeJS.Platform, env: NodeJ
  * rest is cut with a line that says so. Never stopped on a clock: a stuck command keeps its routine
  * busy, so its next run is skipped and says why.
  */
-export function runCommand(cwd: string, command: string, capBytes: number): Promise<CommandResult> {
-    return new Promise((resolve, reject) => {
+export async function runCommand(folder: string, command: string, capBytes: number): Promise<CommandResult> {
+    const cwd = await refuseStartInside(folder, 'The command of a routine');
+
+    return await new Promise((resolve, reject) => {
         const { file, args, verbatim } = shellCall(command, process.platform, process.env);
         const child = spawn(file, args, { cwd, env: process.env, stdio: ['ignore', 'pipe', 'pipe'], windowsVerbatimArguments: verbatim });
         const pieces: Buffer[] = [];

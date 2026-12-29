@@ -1,13 +1,15 @@
+import { realpathSync } from 'node:fs';
 import type { Socket } from 'node:net';
-import { spawnChatProcess, type BackendLaunch, type ChatSpawnOptions, type SpawnChatProcess } from '@adecore/agents/chat';
+import { spawnChatProcess, type SpawnChatProcess } from '@adecore/agents/chat';
 import { ANSWER_TIMEOUT_MS, type EnvironmentManageAction } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
 import { AgentsInside } from './agents-inside.ts';
 import { EnvironmentBindings } from './bindings.ts';
-import { insidePath } from './boot.ts';
+import type { Mount } from './boot.ts';
 import { shortDetail } from './bounded-output.ts';
+import { ChatStarts } from './chat-starts.ts';
 import { InsideRunner } from './inside-runner.ts';
 import { InsideStarts, type InsideTerminal, type TerminalStart } from './inside-starts.ts';
 import { EnvironmentInstalls } from './installs.ts';
@@ -24,7 +26,7 @@ import {
     type EnvironmentTarget
 } from './provider.ts';
 import { ReadySignal } from './ready-signal.ts';
-import { CHAT_ID_VARIABLE, ownerOfNode, type StartOwner } from './start-owner.ts';
+import { ownerOfNode, type StartOwner } from './start-owner.ts';
 
 // Status, prepare and relay together end within the wait of the request that asked, so the person reads the machine's reason.
 const READY_DEADLINE_MS = ANSWER_TIMEOUT_MS - 5_000;
@@ -50,12 +52,6 @@ export interface EnvironmentsOptions {
 /* Where a terminal runs, settled within one deadline: the terminal inside, ready to spawn, or why it cannot. */
 export type TerminalPlace = { kind: 'machine' } | { kind: 'inside'; terminal: InsideTerminal } | { kind: 'blocked'; reason: string };
 
-/* A start of a chat, and which project's it is. */
-interface ChatStart {
-    launch: BackendLaunch;
-    owner: StartOwner;
-}
-
 /*
  * The environments of this machine: which project runs in which, whether each is ready, and how a process gets
  * inside. A binding is a person's and lives under `$RUIMTE_HOME`, never in `project.json`, which an agent with a
@@ -68,6 +64,8 @@ interface ChatStart {
 export class Environments {
     /* Whether each bound project's environment is ready, for whoever keeps something running inside. */
     readonly ready = new ReadySignal();
+    /* How each kind of chat starts where its project runs. */
+    readonly chats: ChatStarts;
     private readonly options: EnvironmentsOptions;
     private readonly bindings: EnvironmentBindings;
     private readonly agents: AgentsInside;
@@ -75,7 +73,6 @@ export class Environments {
     private readonly preparer: EnvironmentPreparer;
     private readonly places: PlaceResolver;
     private readonly installs: EnvironmentInstalls;
-    private readonly spawn: SpawnChatProcess;
     private readonly prepared = new Map<string, Prepared>();
     private readonly refreshing = new Map<string, { generation: number; done: Promise<EnvironmentStatus> }>();
     private readonly generations = new Map<string, number>();
@@ -84,12 +81,15 @@ export class Environments {
     private readonly listeners = new Set<(status: EnvironmentStatus) => void>();
     // Why a bound project is not ready, for the reason a refused start gives.
     private readonly failures = new Map<string, string>();
+    private readonly growthListeners = new Set<() => void>();
+    private readonly endings: (() => void)[] = [];
     private source: EnvironmentProviders | null = null;
 
     constructor(options: EnvironmentsOptions) {
         this.options = options;
-        this.spawn = options.spawn ?? spawnChatProcess;
-        const runner = new InsideRunner(this.spawn, options.machineEnv);
+        const spawn = options.spawn ?? spawnChatProcess;
+        const runner = new InsideRunner(spawn, options.machineEnv);
+
         this.bindings = new EnvironmentBindings(options.path);
         this.agents = new AgentsInside(options.machineEnv);
         this.starts = new InsideStarts(runner, this.agents, options.log);
@@ -123,6 +123,15 @@ export class Environments {
                 }
             }
         });
+        this.chats = new ChatStarts(
+            {
+                ownerOf: (chatId) => this.ownerOf(chatId),
+                placeNow: (start) => this.placeNow(start),
+                boundTitle: (owner) => this.boundTitle(owner)
+            },
+            this.starts,
+            spawn
+        );
     }
 
     /* The providers, once the extension host is up; a provider that comes back after a restart finds its projects again. */
@@ -181,6 +190,9 @@ export class Environments {
             throw new Error(`No environment ${environment} on this machine`);
         }
         this.bindings.set(projectId, environment);
+        if (environment !== null) {
+            this.insideGrew();
+        }
         this.invalidate(projectId);
 
         return await this.refresh(projectId);
@@ -330,72 +342,59 @@ export class Environments {
         }
     }
 
-    /*
-     * A chat whose CLI works in the folder its process starts in. Where it runs is decided at every start, since a project
-     * may be bound after the launch was made: the launch's own `spawn` (a test's) or the real one, on the exec prefix, with
-     * its variables on the first line of stdin. Composed after `withRuimteMcp`, whose server keeps its loopback address,
-     * which the relay answers inside.
-     */
-    ofProcess(given: BackendLaunch): BackendLaunch {
-        const { launch, owner } = this.chatStart(given);
-        const base = launch.spawn ?? this.spawn;
-
-        return { ...launch, spawn: (options) => this.spawnChat(owner, base, options) };
+    /* Whether any project is bound, or may be: a file of bindings that will not read says nothing. */
+    hasBound(): boolean {
+        return this.bindings.unreadable !== null || this.bindings.projects().length > 0;
     }
 
     /*
-     * A chat whose CLI hears its folder over its protocol, which nothing maps: it can only run where that folder has the
-     * same path inside. A folder beside it that has another path there is left out, since the agent would not find it.
+     * The folders of this machine a process inside an environment can write, by their real paths: that of every bound project,
+     * and what its environments were seen to show in a way that can be written. Null while the file of bindings will not read, since nobody can tell then.
      */
-    ofProtocol(given: BackendLaunch): BackendLaunch {
-        const { launch, owner } = this.chatStart(given);
-        const base = launch.spawn ?? this.spawn;
-        const lookup = this.placeNow({ owner, cwd: launch.cwd });
-        const folders = lookup.kind === 'inside' ? launch.folders?.filter((folder) => insidePath(folder, lookup.placement.mounts) === folder) : launch.folders;
+    insideFolders(): string[] | null {
+        if (this.bindings.unreadable !== null) {
+            return null;
+        }
 
-        return {
-            ...launch,
-            ...(folders === undefined ? {} : { folders }),
-            spawn: (options) => {
-                const now = this.placeNow({ owner, cwd: options.cwd });
+        return this.bindings.projects().flatMap((projectId) => {
+            const folder = this.options.folderOf(projectId);
 
-                if (now.kind === 'inside' && now.cwd !== options.cwd) {
-                    throw new Error(
-                        `This agent is told its folder by its path on the machine, and ${now.placement.title} has it at ${now.cwd}. Mount it at ${options.cwd} there too, or use Claude Code in this project.`
-                    );
-                }
+            return [...new Set([...(folder === null ? [] : [folder]), ...this.bindings.foldersOf(projectId)].map(realOf))];
+        });
+    }
 
-                return this.spawnChat(owner, base, options);
-            }
+    /* Whenever a project is bound or its environment shows another folder, for whoever keeps a program running in one of them. */
+    onInsideGrew(listener: () => void): () => void {
+        this.growthListeners.add(listener);
+
+        return () => {
+            this.growthListeners.delete(listener);
         };
     }
 
+    private insideGrew(): void {
+        for (const listener of this.growthListeners) {
+            listener();
+        }
+    }
+
     /*
-     * A chat that runs in the daemon itself, its commands and file tools included, so it can work only for a project that
-     * runs on the machine. `check` throws why it cannot, and is asked again as it goes on, since a project may be bound
-     * while its chat runs.
+     * The real path is taken once, now, and kept beside the given one: the environment goes on with the folder it mounted,
+     * while a process inside can point a link on the way there elsewhere.
      */
-    inDaemon(given: BackendLaunch): { launch: BackendLaunch; check(): void } {
-        const { launch, owner } = this.chatStart(given);
+    private showed(projectId: string, mounts: readonly Mount[]): void {
+        const writable = mounts.filter((mount) => mount.as === undefined).flatMap(({ host }) => [host, realOf(host)]);
 
-        return {
-            launch,
-            check: () => {
-                const environment = owner.kind === 'project' ? this.bindingOf(owner.projectId) : null;
+        if (this.bindings.showed(projectId, writable)) {
+            this.insideGrew();
+        }
+        // After the news: a write that fails ends the preparation, and what runs in a new folder has to stop all the same.
+        this.bindings.save();
+    }
 
-                if (environment !== null) {
-                    throw new Error(
-                        `runs its commands on this machine, while this project runs in ${this.provider(environment)?.title ?? environment}. Use an agent that is installed there.`
-                    );
-                }
-
-                const lookup = this.placeNow({ owner, cwd: launch.cwd });
-
-                if (lookup.kind === 'blocked') {
-                    throw new Error(`cannot run here: ${lookup.reason}`);
-                }
-            }
-        };
+    /* What to run once the daemon lets go of the environments. */
+    onDispose(run: () => void): void {
+        this.endings.push(run);
     }
 
     /* Ends every relay; the environments themselves keep running, as a person left them. */
@@ -405,26 +404,14 @@ export class Environments {
             this.drop(projectId);
         }
         this.preparer.dispose();
+        this.endings.splice(0).forEach((run) => run());
     }
 
-    /* Whose chat it is, by the id the launch carries, which goes no further than here. */
-    private chatStart(given: BackendLaunch): ChatStart {
-        const { [CHAT_ID_VARIABLE]: chatId, ...env } = given.env;
+    /* What the environment of a start's project is called, ready or not; null for a project that runs on the machine. */
+    private boundTitle(owner: StartOwner): string | null {
+        const environment = owner.kind === 'project' ? this.bindingOf(owner.projectId) : null;
 
-        return { launch: { ...given, env }, owner: chatId === undefined ? { kind: 'unknown' } : this.ownerOf(chatId) };
-    }
-
-    private spawnChat(owner: StartOwner, base: SpawnChatProcess, options: ChatSpawnOptions): ReturnType<SpawnChatProcess> {
-        const lookup = this.placeNow({ owner, cwd: options.cwd });
-
-        if (lookup.kind === 'machine') {
-            return base(options);
-        }
-        if (lookup.kind === 'blocked') {
-            throw new Error(lookup.reason);
-        }
-
-        return this.starts.chat(lookup, base, options);
+        return environment === null ? null : (this.provider(environment)?.title ?? environment);
     }
 
     private refreshAll(): void {
@@ -490,13 +477,18 @@ export class Environments {
         }
         if (this.prepared.get(projectId)?.instance !== provider.instance) {
             this.drop(projectId);
-            const prepared = await this.preparer.prepare(provider, target, (lease, reason) => {
-                if (this.prepared.get(projectId)?.relay !== lease) {
-                    return;
+            const prepared = await this.preparer.prepare(
+                provider,
+                target,
+                (mounts) => this.showed(projectId, mounts),
+                (lease, reason) => {
+                    if (this.prepared.get(projectId)?.relay !== lease) {
+                        return;
+                    }
+                    this.drop(projectId);
+                    this.announce(failed(projectId, provider.id, reason));
                 }
-                this.drop(projectId);
-                this.announce(failed(projectId, provider.id, reason));
-            });
+            );
 
             if (generation !== this.generationOf(projectId)) {
                 // A bind or control came between: this placement may be of the old state, so it is not kept.
@@ -605,6 +597,14 @@ export class Environments {
         for (const listener of this.listeners) {
             listener(status);
         }
+    }
+}
+
+function realOf(folder: string): string {
+    try {
+        return realpathSync(folder);
+    } catch {
+        return folder;
     }
 }
 

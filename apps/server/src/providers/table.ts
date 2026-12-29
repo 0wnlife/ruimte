@@ -7,6 +7,7 @@ import { createAntigravityProvider, createCopilotProvider, createGrokProvider } 
 import { createAnthropicClaudeApiProvider } from './anthropic-claude-api-provider.ts';
 import { AnthropicClaudeApiService } from './anthropic-claude-api-service.ts';
 import { MACHINE_PLACES, type ChatPlaces } from './chat-places.ts';
+import { withSavedImagesOfMachine } from './codex-saved-images.ts';
 import { createNanoGptProvider } from './nanogpt-provider.ts';
 import { NanoGptService } from './nanogpt-service.ts';
 
@@ -52,12 +53,15 @@ const ROWS: readonly ProviderRow[] = [
         kind: 'codex',
         modelFeed: true,
         create: ({ commands, places }) =>
-            createCodexProvider({
-                client: RUIMTE_CODEX_CLIENT,
-                launch: places.ofProtocol,
-                ...(commands.codex ? { command: commands.codex } : {}),
-                ...(commands.codexHelp ? { help: commands.codexHelp } : {})
-            })
+            withSavedImagesOfMachine(
+                createCodexProvider({
+                    client: RUIMTE_CODEX_CLIENT,
+                    launch: places.ofProtocol,
+                    ...(commands.codex ? { command: commands.codex } : {}),
+                    ...(commands.codexHelp ? { help: commands.codexHelp } : {})
+                }),
+                places
+            )
     },
     {
         kind: 'antigravity',
@@ -78,7 +82,7 @@ const ROWS: readonly ProviderRow[] = [
     { kind: 'nanogpt', create: (context) => createNanoGptProvider(context.nanogpt, context.places) },
     {
         kind: 'anthropic-claude-api',
-        create: (context) => createAnthropicClaudeApiProvider(context.claudeApi, context.provider('claude'), { launch: context.places.ofProcess })
+        create: (context) => createAnthropicClaudeApiProvider(context.claudeApi, context.provider('claude'), { launch: context.places.ofMachine })
     }
 ];
 

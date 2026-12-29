@@ -4,6 +4,7 @@ import { isWithin } from '@adecore/utils/path';
 import type { GitStatus } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
+import { RunsInsideError } from '../disk/machine-start.ts';
 import { MAX_CHANGED_PATHS } from '../disk/shared-watch.ts';
 import type { SessionEvent, SessionSink } from '../wire.ts';
 import { movesStatus, statusRefs } from './checkout-paths.ts';
@@ -422,6 +423,19 @@ export class GitStatusWatcher {
     private async flush(watch: RootWatch): Promise<void> {
         const touched = [...watch.touched];
         watch.touched.clear();
+        try {
+            await this.followBurst(watch, touched);
+        } catch (e) {
+            if (!(e instanceof RunsInsideError)) {
+                throw e;
+            }
+            // Its project went into an environment since. The panels ask once more and show why git does not run; no burst after this one can.
+            GitStatusWatcher.stop(watch);
+            this.publish(watch, (cwd) => ({ event: 'git.changed', payload: { cwd } }));
+        }
+    }
+
+    private async followBurst(watch: RootWatch, touched: string[]): Promise<void> {
         if (touched.length === 0 || !(await this.matters(watch, touched)) || this.roots.get(watch.root) !== watch) {
             return;
         }
