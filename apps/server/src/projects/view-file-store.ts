@@ -1,12 +1,11 @@
+import { mkdir, readdir, rm } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { settled, SYSTEM_WATCH, type DirectoryWatcher, type Settled, type WatchSeams } from '@adecore/agents';
 import { Serializer } from '@adecore/utils/async';
 import type { ProjectView } from '@ruimte/contracts';
 import { ClientSinks } from '../client-sinks.ts';
-import type { ProjectFs } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
 import type { SessionEvent, SessionSink } from '../wire.ts';
-import { makeFolder, namesIn, removeFile, watchSeamsOf } from './project-disk.ts';
 import { ProjectError } from './project-error.ts';
 import {
     tooNewMessage,
@@ -46,7 +45,7 @@ export interface ViewFileKind<TDocument extends TContent & { rev: number }, TCon
     dirOf(documentPath: string): string;
     privateDirOf(documentPath: string): string;
     read(path: string, options?: JsonDocumentReadOptions): Promise<JsonDocumentRead<TDocument>>;
-    write(path: string, document: TDocument, fs?: ProjectFs): Promise<string>;
+    write(path: string, document: TDocument): Promise<string>;
     /* Only the fields of the document, so a payload never carries anything else into the file. */
     documentOf(content: TContent, rev: number): TDocument;
     empty: TDocument;
@@ -99,7 +98,7 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
     open(projectId: string, viewId: string, clientId: string | null = null): Promise<TDocument> {
         return this.lockedInPlace(projectId, async () => {
             const state = await this.stateOf(projectId, viewId);
-            const outcome = await this.kind.read(this.pathOf(projectId, viewId), { fs: this.projects.fsOf(projectId) });
+            const outcome = await this.kind.read(this.pathOf(projectId, viewId));
             if (outcome.kind === 'invalid') {
                 throw this.kind.invalid(outcome.message);
             }
@@ -136,7 +135,7 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
             }
             const path = this.pathOf(projectId, viewId);
             // Never over a write the watcher has not reported yet: that one is taken in and the save refused.
-            const onDisk = await this.kind.read(path, { setAside: false, fs: this.projects.fsOf(projectId) });
+            const onDisk = await this.kind.read(path, { setAside: false });
             if (onDisk.kind === 'too-new') {
                 throw this.kind.invalid(tooNewMessage(this.kind.noun));
             }
@@ -151,7 +150,7 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
                 throw this.kind.revConflict(`The ${this.kind.noun} changed on disk; it is now at rev ${onDisk.document.rev}`);
             }
             const document = this.kind.documentOf(content, current.rev + 1);
-            const text = await this.kind.write(path, document, this.projects.fsOf(projectId));
+            const text = await this.kind.write(path, document);
             state.open.set(viewId, { rev: document.rev, lastText: text });
             this.emit(this.kind.changed(projectId, viewId, document), origin);
             return document.rev;
@@ -162,7 +161,7 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
     copy(projectId: string, from: string, to: string): Promise<void> {
         return this.lockedInPlace(projectId, async () => {
             const state = await this.stateOf(projectId, to);
-            const outcome = await this.kind.read(this.pathOf(projectId, from), { setAside: false, fs: this.projects.fsOf(projectId) });
+            const outcome = await this.kind.read(this.pathOf(projectId, from), { setAside: false });
             if (outcome.kind === 'missing') {
                 // Nothing was ever saved for the source, so the copy has nothing to be.
                 return;
@@ -170,7 +169,7 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
             if (outcome.kind !== 'ok') {
                 throw this.unreadable(outcome);
             }
-            const text = await this.kind.write(this.pathOf(projectId, to), this.kind.documentOf(outcome.document, 0), this.projects.fsOf(projectId));
+            const text = await this.kind.write(this.pathOf(projectId, to), this.kind.documentOf(outcome.document, 0));
             state.open.set(to, { rev: 0, lastText: text });
         });
     }
@@ -184,7 +183,7 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
         if (!place || !this.holds(place, viewId)) {
             return null;
         }
-        const outcome = await this.kind.read(this.pathIn(place, viewId), { setAside: false, fs: place.fs });
+        const outcome = await this.kind.read(this.pathIn(place, viewId), { setAside: false });
         if (outcome.kind === 'missing') {
             return this.kind.empty;
         }
@@ -222,12 +221,12 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
         return viewFilePathOf(this.projects.documentPathOf(projectId), this.kind.noun, viewId, this.projects.isSharedView(projectId, viewId) ? [viewId] : []);
     }
 
-    async removeOrphans(projectId: string, path: string, keep: Set<string>, fs: ProjectFs): Promise<void> {
+    async removeOrphans(projectId: string, path: string, keep: Set<string>): Promise<void> {
         // Both sides of the folder: a view that was shared once may have left its file on either.
         for (const dir of [this.kind.dirOf(path), this.kind.privateDirOf(path)]) {
             let names: string[];
             try {
-                names = await namesIn(fs, dir);
+                names = await readdir(dir);
             } catch {
                 continue;
             }
@@ -236,7 +235,7 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
                 if (!viewId || keep.has(viewId)) {
                     continue;
                 }
-                await removeFile(fs, viewFilePathIn(dir, viewId));
+                await rm(viewFilePathIn(dir, viewId), { force: true });
                 this.forget(projectId, viewId);
             }
         }
@@ -247,7 +246,7 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
         if (!state) {
             return;
         }
-        await this.makeFolders(projectId, state);
+        await this.makeFolders(state);
         if (this.states.get(projectId) !== state) {
             return;
         }
@@ -363,15 +362,14 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
             holders: new Map()
         };
         this.states.set(projectId, state);
-        await this.makeFolders(projectId, state);
+        await this.makeFolders(state);
         this.startWatching(projectId, state);
         return state;
     }
 
-    private async makeFolders(projectId: string, state: OpenProjectFiles): Promise<void> {
-        const fs = this.projects.fsOf(projectId);
-        await makeFolder(fs, state.dir);
-        await makeFolder(fs, state.privateDir);
+    private async makeFolders(state: OpenProjectFiles): Promise<void> {
+        await mkdir(state.dir, { recursive: true });
+        await mkdir(state.privateDir, { recursive: true });
     }
 
     /* The burst of one view file; a view keeps the same one for as long as the project is open. */
@@ -394,7 +392,7 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
 
     /* One watcher per directory: a pull lands in the shared one, a person's own editor in either. */
     private startWatching(projectId: string, state: OpenProjectFiles): void {
-        state.watchers = watchDirectories(watchSeamsOf(this.projects.fsOf(projectId), this.seams), [state.dir, state.privateDir], (filename) => {
+        state.watchers = watchDirectories(this.seams, [state.dir, state.privateDir], (filename) => {
             // A platform that reports no name could have touched any file of this project.
             const touched = filename ? [viewIdOfFile(basename(filename))] : [...state.open.keys()];
             for (const viewId of touched) {
@@ -413,7 +411,7 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
         if (!current) {
             return;
         }
-        const outcome = await this.kind.read(this.pathOf(projectId, viewId), { setAside: false, fs: this.projects.fsOf(projectId) });
+        const outcome = await this.kind.read(this.pathOf(projectId, viewId), { setAside: false });
         if (outcome.kind === 'invalid' || outcome.kind === 'too-new') {
             const why = outcome.kind === 'invalid' ? outcome.message : tooNewMessage(this.kind.noun);
             console.warn(`An outside edit to the ${this.kind.noun} ${viewId} was ignored: ${why}`);

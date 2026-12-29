@@ -1,4 +1,3 @@
-import { createReadStream } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { Readable, type Transform } from 'node:stream';
 import { errorText } from '../error-text.ts';
@@ -35,18 +34,6 @@ export async function withFile<T>(path: string, work: (file: RandomAccess) => Pr
         });
     } finally {
         await handle.close();
-    }
-}
-
-/* A file on the machine's own disk from the start, in the pieces it is read in. */
-export async function* diskChunks(path: string): AsyncGenerator<Uint8Array> {
-    const stream = createReadStream(path, { highWaterMark: READ_SLICE });
-    try {
-        for await (const chunk of stream as AsyncIterable<Buffer>) {
-            yield new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.length);
-        }
-    } finally {
-        stream.destroy();
     }
 }
 

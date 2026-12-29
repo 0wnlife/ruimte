@@ -6,10 +6,9 @@ import { inflateRawSync } from 'node:zlib';
 import { BUNDLE_MAX_BYTES, BYTES_CHUNK_MAX, BYTES_COMPRESS_MIN_BYTES, decodeBytesReply, type ByteResource } from '@ruimte/contracts';
 import { MachineHome } from '../disk/machine-home.ts';
 import { Dispatcher } from '../dispatcher.ts';
-import { NO_INSIDE } from '../fs/inside-place.ts';
 import { readServedFile } from '../fs/read.ts';
 import { bytesArea } from '../handlers/bytes.ts';
-import { byteSourcesWith } from '../handlers/test-helpers.ts';
+import { byteSourcesWith, NOTHING_INSIDE } from '../handlers/test-helpers.ts';
 import type { ClientAccess, ClientConnection } from '../wire.ts';
 import { readBytes, type ByteSources } from './read-bytes.ts';
 
@@ -69,7 +68,7 @@ async function readAll(resource: ByteResource): Promise<Uint8Array> {
 
 function bytesDispatcher(served: ByteSources = sources): Dispatcher {
     const dispatcher = new Dispatcher();
-    bytesArea({ sources: served, machineHome: new MachineHome(join(folder, 'home')), inside: NO_INSIDE }).handlers?.(dispatcher);
+    bytesArea({ sources: served, machineHome: new MachineHome(join(folder, 'home')), inside: NOTHING_INSIDE }).handlers?.(dispatcher);
     return dispatcher;
 }
 
@@ -78,24 +77,6 @@ describe('readBytes', () => {
         expect(await readAll({ kind: 'file', path: join(folder, 'picture.gif') })).toEqual(picture);
         expect(await readAll({ kind: 'attachment', chatId: 'chat-1', attachmentId: 'a1' })).toEqual(picture);
         expect(await readAll({ kind: 'projectIcon', projectId: 'p1', theme: 'dark' })).toEqual(picture);
-    });
-
-    test('the icon of a project inside an environment comes as the bytes read there, never from a path on the machine', async () => {
-        const image = new Uint8Array(300).map((_, i) => i % 256);
-        const inside: ByteSources = {
-            ...sources,
-            projectIcon: async () => ({ path: join(folder, 'picture.gif'), mime: 'image/gif' }),
-            projectIconInside: async (projectId, theme) => (projectId === 'inside' && theme === 'light' ? { mime: 'image/png', bytes: image } : null)
-        };
-        const first = await readBytes(inside, { resource: { kind: 'projectIcon', projectId: 'inside', theme: 'light' }, offset: 0, length: 200 }, 'client');
-        const rest = await readBytes(inside, { resource: { kind: 'projectIcon', projectId: 'inside', theme: 'light' }, offset: 200, length: 200 }, 'client');
-
-        expect(first).toMatchObject({ mime: 'image/png', size: 300, offset: 0 });
-        expect(first.version).toBe(rest.version);
-        expect([...first.bytes, ...rest.bytes]).toEqual([...image]);
-        await expect(
-            readBytes(inside, { resource: { kind: 'projectIcon', projectId: 'inside', theme: 'light' }, offset: 301, length: 1 }, 'client')
-        ).rejects.toMatchObject({ code: 'bad-offset' });
     });
 
     test('a piece is no larger than asked and says what it is', async () => {

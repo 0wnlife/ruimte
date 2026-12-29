@@ -12,7 +12,6 @@ import {
     Crosshair,
     Eraser,
     Expand,
-    Folder,
     Frame,
     GitBranch,
     GitMerge,
@@ -60,7 +59,7 @@ import { setRunsHidden, useRunsHidden } from '@/routines/runs-hidden';
 import { canvasOfNode, maximizedNodeOf, useCanvas, useCanvasStore, type CanvasNode } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useFiles } from '@/state/files';
-import { isInsideProject, isScratchProject, useProject } from '@/state/project';
+import { isScratchProject, useProject } from '@/state/project';
 import { fileManagerName, useServer } from '@/state/server';
 import { useSessionRow } from '@/state/sessions';
 import { useSettings } from '@/state/settings';
@@ -68,8 +67,7 @@ import { useToasts } from '@/state/toasts';
 import { useUi } from '@/state/ui';
 import { useViewNodes } from '@/state/view-nodes';
 import { WORKSPACE_SHORTCUTS } from '@/surface/canvas/shortcuts';
-import { revealableInFiles } from '@/surface/panels/files-tree';
-import { revealFile } from '@/surface/reveal-file';
+import { canRevealFolder, revealFile } from '@/surface/reveal-file';
 import { RowKbd } from '@/surface/RowKbd';
 import { useWorkspace } from '@/workspace/connections';
 import { useTransport } from '@/workspace/context';
@@ -141,8 +139,6 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
     const providers = useProviders((s) => s.providers);
     const projectFolder = useProject((s) => s.current?.folder ?? null);
     const scratch = useProject((s) => isScratchProject(s.current));
-    // A folder inside an environment has no place in the machine's file manager; the files panel shows it instead.
-    const inside = useProject((s) => isInsideProject(s.current));
     // The machine of the node: the agents a clear would end are its.
     const transport = useTransport();
     // The project's worktrees, which a delete asks about, are the workspace's.
@@ -450,14 +446,9 @@ function NodeMenuContent({ id, viewId: targetViewId, node, onRename, snooze, cre
                     <ContextMenu.Hint>{t('menu.openAsViewHint')}</ContextMenu.Hint>
                 </ContextMenu.Item>
             )}
-            {workingFolder && !inside && (
+            {workingFolder && canRevealFolder(workingFolder) && (
                 <ContextMenu.Item onClick={() => revealFile(transport, workingFolder)}>
                     <Icon icon={CornerUpRight} size={14} /> {t('menu.openIn', { app: fileManagerName(platform) })}
-                </ContextMenu.Item>
-            )}
-            {workingFolder && inside && revealableInFiles(projectFolder, workingFolder) && (
-                <ContextMenu.Item onClick={() => useFiles.getState().revealInFiles(workingFolder)}>
-                    <Icon icon={Folder} size={14} /> {t('menu.showInFiles')}
                 </ContextMenu.Item>
             )}
             {node.kind === 'file' && filePath !== null && <FileActionItems path={filePath} on="node" />}

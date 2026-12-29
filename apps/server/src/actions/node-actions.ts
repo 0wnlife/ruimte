@@ -33,7 +33,6 @@ import {
 } from '@ruimte/contracts';
 import { field, orNote, referencedBy, snoozedAt, type AgentCall } from '../agent-calls/host.ts';
 import { checkCwd, checkPath } from '../agent-calls/project-paths.ts';
-import { onProjectFs, workPlaceOf, type WorkPlace } from '../agent-calls/project-place.ts';
 import { ArtifactError } from '../artifacts/artifact-names.ts';
 import { canvasNamed } from '../canvas/canvases.ts';
 import { isChatView } from '../canvas/chat-view.ts';
@@ -267,14 +266,9 @@ async function forNode<T>(index: number | null, run: () => Promise<T>): Promise<
     }
 }
 
-/* A node's cwd in the project it works in, judged on the file system that project lives on, its worktrees listed by git there. */
-function checkWorkCwd(host: ServerActionCall['context']['host'], work: WorkPlace, cwd: string): Promise<string> {
-    return onProjectFs(work.fs, () => checkCwd(work.folder, cwd, (folder) => host.checkouts.paths(folder), work.fs));
-}
-
 /* Everything that touches the disk or git, which runs before the lock so a slow repository holds up no save. */
-async function checkNode(spec: NodeSpec, call: ServerActionCall, work: WorkPlace): Promise<Checked> {
-    const { host } = call.context;
+async function checkNode(spec: NodeSpec, call: ServerActionCall): Promise<Checked> {
+    const { host, place } = call.context;
     const { kind } = spec;
     if (kind === 'group') {
         throw new ToolRefusal('bad-arguments', 'node_new draws no frame; node_group draws one around nodes');
@@ -303,8 +297,8 @@ async function checkNode(spec: NodeSpec, call: ServerActionCall, work: WorkPlace
     return {
         spec,
         url: spec.url == null ? undefined : checkUrl(spec.url),
-        path: spec.path == null ? undefined : await checkPath(work.folder, spec.path, work.fs),
-        cwd: spec.cwd == null ? undefined : await checkWorkCwd(host, work, spec.cwd),
+        path: spec.path == null ? undefined : await checkPath(place.folder, spec.path),
+        cwd: spec.cwd == null ? undefined : await checkCwd(place.folder, spec.cwd, (folder) => host.checkouts.paths(folder)),
         device: spec.device == null ? undefined : await machineDevice(host, spec.device),
         artifact: spec.artifact == null ? undefined : await checkArtifact(call, spec.artifact, spec.artifactVersion),
         routine: spec.routine == null ? undefined : await checkRoutine(call, spec.routine)
@@ -344,10 +338,9 @@ function sourceNameOf(content: ProjectContent, spec: NodeSpec): string | undefin
 async function createNodes(call: ServerActionCall, viewId: string, specs: readonly NodeSpec[], counted: boolean): Promise<ActionOutput<'node.createMany'>> {
     const { actor, context, dryRun } = call;
     const { host, place } = context;
-    const work = workPlaceOf(host.projects, place);
     const checked: Checked[] = [];
     for (const [index, spec] of specs.entries()) {
-        checked.push(await forNode(counted ? index : null, () => checkNode(spec, call, work)));
+        checked.push(await forNode(counted ? index : null, () => checkNode(spec, call)));
     }
     const { output } = await host.projects.mutate<{ output: ActionOutput<'node.createMany'> }>(place.projectId, async (content) => {
         let canvas = canvasNamed(content, viewId);
@@ -434,10 +427,7 @@ async function createNodes(call: ServerActionCall, viewId: string, specs: readon
         for (const nodeId of owned) {
             await host.lineage.put({ projectId: place.projectId, nodeId, openedBy: actor.id, depth: 0, agent: false });
         }
-        return {
-            content: current,
-            result: { output }
-        };
+        return { content: current, result: { output } };
     });
     return output;
 }

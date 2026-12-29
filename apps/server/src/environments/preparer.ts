@@ -1,11 +1,12 @@
 import { realpath } from 'node:fs/promises';
 import type { Socket } from 'node:net';
-import { isAbsolute } from 'node:path';
 import type { AgentKind } from '@ruimte/contracts';
-import { defaultConfigFolder, hookPathIn, mergeHooks } from '../agents/install.ts';
+import { mergeHooks, posixHookPlace } from '../agents/install.ts';
+import { projectKey } from '../disk/place-key.ts';
 import type { AgentsInside } from './agents-inside.ts';
 import { hooksInput, insideCommand, insidePath, PREPARE_SCRIPT, preparedOf, WRITE_HOOKS_SCRIPT, type Mount } from './boot.ts';
 import type { InsideRunner } from './inside-runner.ts';
+import { PathMap } from './path-map.ts';
 import type { InsideExec, Placement } from './placement.ts';
 import type { EnvironmentProvider, EnvironmentTarget } from './provider.ts';
 import { Relay, relayGuestArgs, SharedRelays, type RelayLease } from './relay.ts';
@@ -14,6 +15,9 @@ import { Relay, relayGuestArgs, SharedRelays, type RelayLease } from './relay.ts
 const ALWAYS_HOOKED: readonly AgentKind[] = ['claude', 'codex'];
 const HOOKED: readonly AgentKind[] = ['claude', 'codex', 'grok', 'copilot', 'antigravity'];
 
+/* The network of this machine, as `Prepared.network` names it. */
+export const MACHINE_NETWORK = 'machine';
+
 export interface Prepared {
     // Replaced, not changed, when an install finds a CLI it did not have, so a process placed before keeps what it was given.
     placement: Placement;
@@ -21,7 +25,7 @@ export interface Prepared {
     relay: RelayLease | null;
     // The home folder inside of the user processes run as.
     home: string;
-    // The network its services listen on: `machine` where it shares the machine's, else one two placements in it have in common.
+    // The network its servers listen on: `machine` where it shares the machine's, else what two placements in one have in common.
     network: string;
     // The provider's `instance` it was made with.
     instance: number;
@@ -54,20 +58,28 @@ export class EnvironmentPreparer {
         this.port = port;
     }
 
-    async prepare(provider: EnvironmentProvider, target: EnvironmentTarget, onRelayEnd: RelayEnded): Promise<Prepared> {
+    /* `onMounts` hears the mounts as soon as they are known, also when what follows fails: a process inside can write them by then. */
+    async prepare(
+        provider: EnvironmentProvider,
+        target: EnvironmentTarget,
+        onMounts: (mounts: readonly Mount[]) => void,
+        onRelayEnd: RelayEnded
+    ): Promise<Prepared> {
         const [tty, pipe, mounts, network] = await Promise.all([
             provider.exec(target, { tty: true }),
             provider.exec(target, { tty: false }),
-            provider.mounts(target),
+            provider.mounts(target).then((known) => {
+                onMounts(known);
+
+                return known;
+            }),
             provider.network(target)
         ]);
 
         if (tty.length === 0 || pipe.length === 0) {
             throw new Error(`${provider.title} gave no command to run a program inside`);
         }
-
-        // A project that lives inside is no folder of the machine, so no mount has to show it.
-        const shared = target.instance === undefined ? await sharedMounts(target.folder, mounts) : await withRealPaths(mounts);
+        const shared = await sharedMounts(target.folder, mounts);
 
         if (shared === null) {
             throw new Error(`${provider.title} does not share the project folder ${target.folder}`);
@@ -94,13 +106,14 @@ export class EnvironmentPreparer {
 
         await this.installHooks(exec, printed.home);
         // A network not known goes by the exec prefix: the same one leads to the same place.
-        const listensOn = network === 'isolated' ? (printed.network ?? JSON.stringify(exec.pipe)) : 'machine';
+        const listensOn = network === 'isolated' ? (printed.network ?? JSON.stringify(exec.pipe)) : MACHINE_NETWORK;
         const relay = network === 'isolated' ? await this.openRelay(exec, target, listensOn, onRelayEnd) : null;
         const placement: Placement = {
             ...exec,
             environment: provider.id,
             tty,
-            mounts: shared,
+            // Every folder both as the provider named it and as its real path, since a lookup compares real paths.
+            paths: new PathMap(projectKey(target.projectId), shared),
             path: printed.path,
             clis: new Set(printed.found),
             sharesSignIn,
@@ -126,12 +139,10 @@ export class EnvironmentPreparer {
             throw new Error('The machine is not serving yet');
         }
 
-        // The exec client runs on the machine: in the project folder here, or where the machine runs for a project that lives inside.
-        const cwd = target.instance === undefined ? target.folder : process.cwd();
         const lease: RelayLease = this.relays.lease(
             `${port}\0${network}`,
             (onEnd) =>
-                new Relay(insideCommand(exec.pipe, relayGuestArgs(port), exec.joinsArguments), cwd, port, {
+                new Relay(insideCommand(exec.pipe, relayGuestArgs(port), exec.joinsArguments), target.folder, port, {
                     spawn: this.runner.spawn,
                     connect: this.connect,
                     env: this.runner.env,
@@ -153,25 +164,24 @@ export class EnvironmentPreparer {
 
     /* Ruimte's hooks in the CLIs' own folders inside, which a CLI there reads instead of the machine's. */
     private async installHooks(exec: InsideExec, home: string): Promise<void> {
-        if (!isAbsolute(home)) {
+        if (!home.startsWith('/')) {
             throw new Error(`${exec.title} has no home folder for the CLIs' hooks`);
         }
 
         for (const kind of HOOKED) {
-            const folder = defaultConfigFolder(kind, { HOME: home });
-            const path = folder === null ? null : hookPathIn(kind, folder);
+            const place = posixHookPlace(kind, home);
 
-            if (folder === null || path === null) {
+            if (place === null) {
                 continue;
             }
             if (
                 !ALWAYS_HOOKED.includes(kind) &&
-                (await this.runner.run(exec, ['sh', '-c', '[ -d "$1" ] && echo yes; exit 0', 'ruimte', folder])).trim() !== 'yes'
+                (await this.runner.run(exec, ['sh', '-c', '[ -d "$1" ] && echo yes; exit 0', 'ruimte', place.folder])).trim() !== 'yes'
             ) {
                 continue;
             }
 
-            await this.mergeHooksInto(exec, kind, path);
+            await this.mergeHooksInto(exec, kind, place.path);
         }
     }
 
@@ -209,35 +219,27 @@ export class EnvironmentPreparer {
     }
 }
 
-async function realOrGiven(path: string): Promise<string> {
-    return await realpath(path).catch(() => path);
-}
-
-/* The mounts, each also with the real path of its folder, which is what a lookup compares (a symlink, such as macOS's `/tmp`). */
-async function withRealPaths(mounts: readonly Mount[]): Promise<Mount[]> {
+/*
+ * The mounts, each also with the real path of its folder, which is what a lookup compares (a symlink, such as macOS's
+ * `/tmp`), and the project folder as given; null when the folder is not shared at all.
+ */
+async function sharedMounts(folder: string, mounts: readonly Mount[]): Promise<Mount[] | null> {
+    const real = (path: string): Promise<string> => realpath(path).catch(() => path);
     const shared: Mount[] = [];
 
     for (const mount of mounts) {
         shared.push(mount);
-        const host = await realOrGiven(mount.host);
+        const host = await real(mount.host);
 
         if (host !== mount.host) {
-            shared.push({ host, inside: mount.inside });
+            shared.push({ ...mount, host });
         }
     }
-
-    return shared;
-}
-
-/* `withRealPaths` with the project folder as given; null when the folder is not shared at all. */
-async function sharedMounts(folder: string, mounts: readonly Mount[]): Promise<Mount[] | null> {
-    const shared = await withRealPaths(mounts);
-
     if (insidePath(folder, shared) !== null) {
         return shared;
     }
 
-    const inside = insidePath(await realOrGiven(folder), shared);
+    const inside = insidePath(await real(folder), shared);
 
     return inside === null ? null : [...shared, { host: folder, inside }];
 }

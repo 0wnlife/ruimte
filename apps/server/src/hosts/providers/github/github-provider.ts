@@ -11,8 +11,7 @@ import {
     type HostThread
 } from '@ruimte/contracts';
 import { ghError, type GhRunner } from '../../../git/github.ts';
-import { runGit } from '../../../git/machine.ts';
-import { GitError } from '../../../git/run.ts';
+import { GitError, runGit } from '../../../git/run.ts';
 import {
     HostError,
     type HostChangeQuery,
@@ -107,7 +106,7 @@ function ownerAndName(locator: string): { owner: string; name: string } {
 /* Whether a local branch holds a commit; false for a commit this checkout never fetched. */
 type InHistory = (cwd: string, commit: string, branch: string) => Promise<boolean>;
 
-async function commitOnBranch(cwd: string, commit: string, branch: string): Promise<boolean> {
+export async function commitOnBranch(cwd: string, commit: string, branch: string): Promise<boolean> {
     return (await runGit(['merge-base', '--is-ancestor', '--end-of-options', commit, `refs/heads/${branch}`], cwd)).code === 0;
 }
 
@@ -117,13 +116,13 @@ function positive(number: string): number | null {
     return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
-/* GitHub through the person's own `gh`, which holds the login: Ruimte only runs `gh` and never reads its token. */
+/* GitHub through the person's own `gh`, which holds the login: Ruimte only runs `gh` and never reads its token. Both arguments run where the work in their folder runs. */
 export class GitHubProvider implements HostProvider {
     readonly id = GITHUB;
     private readonly run: GhRunner;
     private readonly inHistory: InHistory;
 
-    constructor(run: GhRunner, inHistory: InHistory = commitOnBranch) {
+    constructor(run: GhRunner, inHistory: InHistory) {
         this.run = run;
         this.inHistory = inHistory;
     }

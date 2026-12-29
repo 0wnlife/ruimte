@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import type { LanguageServerId } from '@ruimte/contracts';
-import { instanceKey } from '../disk/place-key.ts';
+import { projectKey } from '../disk/place-key.ts';
 import { InsidePrograms } from './inside-programs.ts';
 import type { InsideExec, WantedProgram } from './inside.ts';
 
-const PROJECT = { projectId: 'p1', folder: '/workspaces/app', inside: { key: instanceKey('ext/box', 'c1'), title: 'Box' } };
+const PROJECT = { projectId: 'p1', folder: '/workspaces/app', inside: { key: projectKey('p1'), title: 'Box' } };
 const WANTED: WantedProgram[] = [
     { server: 'go', program: 'gopls' },
     { server: 'zig', program: 'zls' }

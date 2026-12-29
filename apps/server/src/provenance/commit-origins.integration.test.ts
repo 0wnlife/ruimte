@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { AgentEvent } from '@adecore/agents/host';
 import type { GitActionPayload, ProvenanceCommit, ServerFrame, WorktreeMergePayload } from '@ruimte/contracts';
 import { Dispatcher } from '../dispatcher.ts';
+import { fakeInsideProject } from '../fs/inside-lookup-test-helpers.ts';
 import { machineService } from '../git/machine.ts';
 import { gitIn, initRepo, NO_WORKTREE_AGENTS, repoSnapshots, testWorktrees, type RepoSnapshots } from '../git/test-repo.ts';
 import { WorktreeMerge } from '../git/worktree-merge.ts';
@@ -67,7 +68,6 @@ beforeEach(async () => {
     });
 
     provenance = new ProvenanceService({
-        fsOf: () => null,
         home,
         locate: () => ({ projectId: 'p1', folder: repo }),
         folderOf: () => repo,
@@ -87,7 +87,7 @@ beforeEach(async () => {
 
             return title === undefined ? null : { title, provider: 'claude', ...(chatId === 'chat-lexer' ? { openedBy: 'Ranking' } : {}) };
         },
-        projectOf: () => 'p1',
+        locate: () => ({ projectId: 'p1', folder: repo }),
         holders: () => ['client']
     });
     origins.subscribe('client', (event) => heard.push(event));
@@ -294,6 +294,33 @@ describe('a turn in which HEAD moved', () => {
         await settle('chat-a', before);
 
         expect(await chatsOf(await head())).toMatchObject([{ chatId: 'chat-a', turnId: 'turn-chat-a', turn: 3, certain: true }]);
+    });
+
+    test('made one for certain inside an environment, where its agent names the files by their path there', async () => {
+        const before = await head();
+        const inside = fakeInsideProject('p1', repo, {});
+
+        try {
+            await writeFile(join(repo, 'score.ts'), 'ONE\ntwo\n');
+            send('chat-a', {
+                id: 'inside',
+                createdAt: 1,
+                turnId: 'turn-chat-a',
+                kind: 'tool',
+                toolUseId: 'inside',
+                name: 'Write',
+                input: { file_path: '/workspaces/app/score.ts', content: 'ONE\ntwo\n' },
+                output: null,
+                state: 'done',
+                parentToolUseId: null
+            });
+            await commitFiles(repo, 'Rank', 'score.ts');
+            await settle('chat-a', before);
+
+            expect(await chatsOf(await head())).toMatchObject([{ chatId: 'chat-a', certain: true }]);
+        } finally {
+            inside.stop();
+        }
     });
 
     test('made one for certain in a checkout behind a symlink, also when the file it deleted took its folder along', async () => {

@@ -1,11 +1,12 @@
+import { join } from 'node:path';
 import { type ChatCore, runningInBackground } from '@adecore/agents/chat';
 import type { OutboxOutcome } from '@adecore/agents/coordination';
 import type { AgentEvent } from '@adecore/agents/host';
+import { isWithin } from '@adecore/utils/path';
 import { chatActivity, type ChatItem, type ChatTurnItem, type LaunchStatus } from '@ruimte/contracts';
 import { z } from 'zod';
-import { isInside, pathsOf } from '../disk/paths.ts';
 import { errorText } from '../error-text.ts';
-import type { TestLaunch, WorktreeFiles } from '../git/worktree-tests.ts';
+import type { TestLaunch, WorktreeFiles, WorktreeTestStore } from '../git/worktree-tests.ts';
 import type { OutboxWork, RunAfterSettleEntry } from '../outbox/outbox.ts';
 import type { LaunchRunner, WorktreeRun } from './runner.ts';
 import { LaunchError, waitsForEnvironment, type LaunchStore, type ResolvedLaunch } from './store.ts';
@@ -56,38 +57,24 @@ export class AfterSettleStore extends WorktreeChoiceStore<z.infer<typeof FileSch
     }
 }
 
-/*
- * How the runs went, per worktree of a project, for who decides about a merge (`WorktreeTestStore`). The project says
- * where the worktree is, since the same path can be another one inside an environment.
- */
-interface WorktreeRunNotes {
-    /* Null when git cannot read them; refused with `environment-not-ready` while the project's environment is not ready. */
-    filesOf(projectId: string, path: string): Promise<WorktreeFiles | null>;
-    running(path: string, launch: TestLaunch): void;
-    waiting(path: string, launch: TestLaunch): void;
-    held(path: string, launch: TestLaunch): void;
-    ended(path: string, launch: TestLaunch, tested: WorktreeFiles | null, status: LaunchStatus): void;
-    lapsed(projectId: string, path: string): void;
-}
-
 export interface AfterSettleDeps {
     store: AfterSettleStore;
     chats: Pick<ChatCore, 'get' | 'isLoading' | 'loaded' | 'hasStored' | 'create' | 'deliverNote'>;
     launches: Pick<LaunchStore, 'inWorktree'>;
     runner: Pick<LaunchRunner, 'startIn' | 'ended'>;
-    tests: WorktreeRunNotes;
+    /* How the runs went, per worktree, for who decides about a merge. */
+    tests: Pick<WorktreeTestStore, 'filesOf' | 'running' | 'waiting' | 'held' | 'ended' | 'lapsed'>;
     projectOf(chatId: string): string | null;
     /* Whether another machine gave this chat its task, which never starts a command of this machine's project on its own. */
     isPeerChat(chatId: string): boolean;
-    /* The folder of a project: on the machine, or its path inside the environment it lives in. */
     folderOf(projectId: string): string | null;
     /*
-     * The worktrees of the repository the folder is in, without the main checkout and without one that is gone, asked with git where the
-     * project lives. Refused with `environment-not-ready` while its environment is not ready, which says nothing about them.
+     * The worktrees of the repository the folder is in, without the main checkout and without one that is gone. Refused with
+     * `environment-not-ready` while the environment of the project is not ready, which says nothing about them.
      */
-    worktreesOf(folder: string, projectId: string): Promise<string[]>;
+    worktreesOf(projectId: string, folder: string): Promise<string[]>;
     /* The project folder within its repository, which is the same in each of its worktrees. */
-    pathInRepo(folder: string, projectId: string): Promise<string>;
+    pathInRepo(projectId: string, folder: string): Promise<string>;
     ofKind(kind: 'run-after-settle'): readonly RunAfterSettleEntry[];
     enqueue(projectId: string, target: string, work: OutboxWork): Promise<void>;
     /* Has the outbox look again at what waits for this chat. */
@@ -124,7 +111,7 @@ export class AfterSettleLaunches {
     private readonly owing = new Set<string>();
     // Settled turns of chats outside any worktree, so the events after one ask git nothing again.
     private readonly outside = new Set<string>();
-    // Chats that settled while the environment of their project was not ready, judged once it is (`readyAgain`).
+    // Chats that settled while nobody could tell their worktree, looked at once the environment is ready (`readyAgain`).
     private readonly unjudged = new Set<string>();
 
     constructor(deps: AfterSettleDeps) {
@@ -147,7 +134,7 @@ export class AfterSettleLaunches {
         const { store, chats, tests } = this.deps;
         const { turnId, launchId, worktree } = entry.payload;
         const chatId = entry.target;
-        tests.lapsed(entry.projectId, worktree);
+        tests.lapsed(worktree);
         if (this.deps.isPeerChat(chatId)) {
             return;
         }
@@ -158,7 +145,7 @@ export class AfterSettleLaunches {
         const folder = this.deps.folderOf(entry.projectId);
         let worktrees: string[];
         try {
-            worktrees = folder === null ? [] : await this.deps.worktreesOf(folder, entry.projectId);
+            worktrees = folder === null ? [] : await this.deps.worktreesOf(entry.projectId, folder);
         } catch (e) {
             if (waitsForEnvironment(e)) {
                 return 'wait';
@@ -181,8 +168,7 @@ export class AfterSettleLaunches {
         let launch: TestLaunch;
         let tested: WorktreeFiles | null;
         try {
-            const projectFolder = pathsOf(folder).join(worktree, await this.deps.pathInRepo(folder, entry.projectId));
-            resolved = await this.deps.launches.inWorktree(entry.projectId, launchId, projectFolder);
+            resolved = await this.deps.launches.inWorktree(entry.projectId, launchId, join(worktree, await this.deps.pathInRepo(entry.projectId, folder)));
             launch = { projectId: entry.projectId, launchId, name: resolved.launch.name };
             if (!resolved.approved) {
                 tests.held(worktree, launch);
@@ -192,10 +178,10 @@ export class AfterSettleLaunches {
                 );
                 return;
             }
-            tested = await tests.filesOf(entry.projectId, worktree);
+            tested = await tests.filesOf(worktree);
             run = await this.deps.runner.startIn(resolved, worktree);
         } catch (e) {
-            // The project or the machine is closing, or its environment stopped, and the entry runs once that is there again.
+            // The project or the machine is closing, or the environment stopped, and the entry runs once that is there again.
             if (waitsForEnvironment(e) || (e instanceof LaunchError && e.code === 'launch-closed')) {
                 store.unmarkHandled(chatId);
                 return 'wait';
@@ -224,23 +210,23 @@ export class AfterSettleLaunches {
             .catch((e: unknown) => console.error(`Noting how ${name} ended in ${chatId} failed:`, errorText(e)));
     }
 
-    /* The environment of these projects is ready: what waited for it looks again. */
-    readyAgain(projectIds: ReadonlySet<string>): void {
+    /* The work of these projects can run again: what waited for their environment looks again. */
+    readyAgain(moved: (projectId: string) => boolean): void {
         for (const entry of this.deps.ofKind('run-after-settle')) {
-            if (projectIds.has(entry.projectId)) {
+            if (moved(entry.projectId)) {
                 this.deps.wake(entry.target);
             }
         }
         for (const chatId of [...this.unjudged]) {
             const projectId = this.deps.projectOf(chatId);
-            if (projectId === null || projectIds.has(projectId)) {
-                this.unjudged.delete(chatId);
+            if (projectId === null || moved(projectId)) {
                 this.owe(chatId);
             }
         }
     }
 
     private owe(chatId: string): void {
+        this.unjudged.delete(chatId);
         void this.consider(chatId).catch((e: unknown) => console.error(`Owing the launch after ${chatId} settled failed:`, errorText(e)));
     }
 
@@ -302,7 +288,7 @@ export class AfterSettleLaunches {
         if (folder === null || cwd === undefined) {
             return null;
         }
-        const worktrees = await this.deps.worktreesOf(folder, projectId);
-        return worktrees.find((path) => isInside(pathsOf(path), path, cwd)) ?? null;
+        const worktrees = await this.deps.worktreesOf(projectId, folder);
+        return worktrees.find((path) => isWithin(path, cwd)) ?? null;
     }
 }

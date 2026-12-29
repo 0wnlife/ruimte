@@ -296,41 +296,30 @@ describe('ExtensionHost', () => {
         await removal;
     });
 
-    test('an environment that lists instances is asked for them without a target, and one inside carries its instance', async () => {
+    test('a mount says how it is there in a word this machine knows, and any other word says nothing', async () => {
         const hosted = hostWith({ permissions: { 'environments.provide': 'Runs projects in a box' } });
         const child = await runningChild(hosted, (ready) => {
-            ready.say({ type: 'environment', name: 'box', title: 'Box', description: '', network: 'isolated', joinsArguments: false, instances: true });
-            ready.say({ type: 'environment', name: 'plain', title: 'Plain', description: '', network: 'isolated', joinsArguments: false });
+            ready.say({ type: 'environment', name: 'box', title: 'Box', description: '', network: 'isolated', joinsArguments: false });
         });
 
-        await until(() => hosted.host.environments().length === 2);
+        await until(() => hosted.host.environments().length === 1);
 
-        const [box, plain] = hosted.host.environments();
-
-        expect(plain!.instances).toBeNull();
-
-        const listing = box!.instances!();
+        const reading = hosted.host.environments()[0]!.mounts({ projectId: 'p1', folder: '/work/app', shares: [] });
 
         await until(() => child.told.some((message) => message.type === 'environment'));
 
-        const listed = child.told.find((message) => message.type === 'environment') as unknown as { id: number; method: string; args: unknown[] };
+        const asked = child.told.find((message) => message.type === 'environment') as unknown as { id: number };
+        const mount = (host: string, as?: string) => ({ host, inside: '/there', ...(as === undefined ? {} : { as }) });
 
-        expect(listed).toMatchObject({ method: 'instances', args: [] });
-        child.say({ type: 'result', id: listed.id, result: [{ id: 'web-1', title: 'web-1', detail: 'node:22', extra: true }] });
-        expect(await listing).toEqual([{ id: 'web-1', title: 'web-1', detail: 'node:22' }]);
+        child.say({ type: 'result', id: asked.id, result: [mount('/copy', 'copy'), mount('/read', 'read-only'), mount('/new', 'overlay'), mount('/plain')] });
 
-        const exec = box!.exec({ projectId: 'p1', folder: '/workspaces/app', instance: 'web-1', shares: [] }, { tty: false });
-
-        await until(() => child.told.filter((message) => message.type === 'environment').length === 2);
-
-        const asked = child.told.filter((message) => message.type === 'environment')[1] as unknown as { id: number; method: string; args: unknown[] };
-
-        expect(asked).toMatchObject({
-            method: 'exec',
-            args: [{ project: { id: 'p1' }, folder: '/workspaces/app', instance: 'web-1', shares: [] }, { tty: false }]
-        });
-        child.say({ type: 'result', id: asked.id, result: ['docker', 'exec', '-i', 'web-1'] });
-        expect(await exec).toEqual(['docker', 'exec', '-i', 'web-1']);
+        // Without a word a folder counts as one that can be written inside (`Environments.insideFolders`).
+        expect((await reading).map(({ host, as }) => [host, as])).toEqual([
+            ['/copy', 'copy'],
+            ['/read', 'read-only'],
+            ['/new', undefined],
+            ['/plain', undefined]
+        ]);
     });
 
     test('turning it off takes its language servers away, and turning it on starts it to add them again', async () => {

@@ -2,9 +2,9 @@ import { join } from 'node:path';
 import type { AgentEvent } from '@adecore/agents/host';
 import { type AgentKind, type ChatToolItem, type ChatTurnItem, PROVENANCE_LIMITS, type ProvenanceCommit, type ProvenanceCommitChat } from '@ruimte/contracts';
 import { ClientSinks } from '../client-sinks.ts';
-import { pathsOf } from '../disk/paths.ts';
 import { realOfNearest } from '../disk/real-path.ts';
 import { errorText } from '../error-text.ts';
+import { namedInside } from '../fs/inside-lookup.ts';
 import { verifyRev } from '../git/machine.ts';
 import type { MergedWorktree, MergeNotes } from '../git/worktree-merge.ts';
 import { mapLimited } from '../map-limited.ts';
@@ -39,7 +39,8 @@ interface CommitOriginsOptions {
     writersOf(root: string, files: readonly string[]): Promise<Map<string, FileWriter[]> | null>;
     /* Null for a node that is no chat, and for a chat this machine no longer has. */
     about(chatId: string): Promise<AboutChat | null>;
-    projectOf(chatId: string): string | null;
+    /* The project a chat belongs to and the folder it is in; null for a chat no project places. */
+    locate(chatId: string): { projectId: string; folder: string } | null;
     holders(projectId: string): string[];
     now: () => number;
 }
@@ -265,7 +266,7 @@ export class CommitOrigins implements MergeNotes {
 
     private toolItem(chatId: string, turnId: string, item: ChatToolItem): void {
         const chat = this.options.chat(chatId);
-        const writes = chat === null ? [] : toolWrites(item, chat.cwd, pathsOf(chat.cwd));
+        const writes = chat === null ? [] : toolWrites(item, chat.cwd);
 
         if (writes.length === 0) {
             return;
@@ -276,9 +277,16 @@ export class CommitOrigins implements MergeNotes {
 
         this.written.set(key, files);
 
+        const folder = this.options.locate(chatId)?.folder;
+
         for (const { path } of writes) {
-            if (!files.has(path)) {
-                files.set(path, this.options.now());
+            // An agent inside an environment names a file by its path there.
+            const named = folder === undefined ? null : namedInside(folder, path);
+
+            for (const name of named === null ? [path] : [path, named]) {
+                if (!files.has(name)) {
+                    files.set(name, this.options.now());
+                }
             }
         }
 
@@ -422,7 +430,7 @@ export class CommitOrigins implements MergeNotes {
 
         for (const [hash, origin] of changed) {
             for (const { chatId } of origin.chats) {
-                const projectId = this.options.projectOf(chatId);
+                const projectId = this.options.locate(chatId)?.projectId ?? null;
 
                 if (projectId !== null) {
                     projects.set(projectId, (projects.get(projectId) ?? new Set()).add(hash));

@@ -1,13 +1,9 @@
-import { beforeEach, describe, expect } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 import { mkdir, readdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempHomes } from '../temp-home-test-helpers.ts';
-import { placeInside } from '../testing/fake-instance.ts';
-import { FakeProjectFs } from '../testing/fake-project-fs.ts';
-import { test } from '../testing/machine-test.ts';
 import { cloneRepository, isRemoteUrl } from './clone.ts';
-import { gitExecutorOn, onGit } from './executor.ts';
-import { type streamCommand } from './run.ts';
+import type { streamCommand } from './run.ts';
 
 let parent: string;
 let progress: string[];
@@ -90,39 +86,5 @@ describe('cloning a repository', () => {
             })
         ).rejects.toThrow('The clone was canceled.');
         expect(await readdir(parent)).toEqual([]);
-    });
-});
-
-describe('cloning inside an environment', () => {
-    test('clones with git there, into a path there, and leaves nothing behind when it fails', async () => {
-        const inside = new FakeProjectFs({ place: placeInside({ environment: 'ext/box', instance: 'one' }) }).seed({ '/workspaces/app/README.md': '' });
-        const asked: Array<{ args: string[]; cwd: string; env?: Record<string, string> }> = [];
-        const insideGit =
-            (code: number): typeof streamCommand =>
-            async (_command, args, cwd, options = {}) => {
-                asked.push({ args, cwd, ...(options.env === undefined ? {} : { env: options.env }) });
-                inside.seed({ [`${cwd}/${args.at(-1)}/.git/HEAD`]: 'ref: refs/heads/main' });
-                return { code, stdout: '', stderr: code === 0 ? '' : 'fatal: repository not found' };
-            };
-        const run = (path: string, code: number) =>
-            onGit(gitExecutorOn(inside), () =>
-                cloneRepository({ url: 'https://github.com/basmilius/app.git', path, job, run: insideGit(code), onProgress: () => undefined })
-            );
-
-        expect(await run('/workspaces/app/vendor', 0)).toMatchObject({ path: '/workspaces/app/vendor' });
-        expect(asked[0]).toEqual({
-            args: ['clone', '--progress', '--', 'https://github.com/basmilius/app.git', 'vendor'],
-            cwd: '/workspaces/app',
-            env: { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' }
-        });
-        expect(inside.exists('/workspaces/app/vendor/.git/HEAD')).toBe(true);
-
-        await expect(run('/workspaces/app/other', 128)).rejects.toThrow('fatal: repository not found');
-        expect(inside.exists('/workspaces/app/other')).toBe(false);
-        await expect(run('/workspaces/app/vendor', 0)).rejects.toMatchObject({ code: 'clone-refused' });
-        await expect(run('/workspaces/missing/app', 0)).rejects.toMatchObject({
-            code: 'folder-missing',
-            message: '/workspaces/missing is not a folder inside its environment'
-        });
     });
 });

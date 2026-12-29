@@ -3,7 +3,6 @@ import { posix } from 'node:path';
 import { z } from 'zod';
 import type { PlaceKey } from '../disk/place-key.ts';
 import { JsonFileStore } from '../json-file-store.ts';
-import { insideWorktreeRoot, type WorktreeRootOf } from './location.ts';
 
 /*
  * Prints, for each `<folder> <default root>` pair, whether the folder is there (`missing` when not), whether its
@@ -17,16 +16,30 @@ export const WORKTREE_PROBE_SCRIPT =
     'p="$r"; while [ ! -e "$p" ]; do p=$(dirname -- "$p"); done; ' +
     'if [ -d "$p" ] && [ -w "$p" ]; then echo writable; else echo refused; fi; done';
 
-// Per instance (`locationKey`), each folder's worktree root, as it was decided once.
+/* Where the worktrees of a folder inside go when nothing speaks against it: beside the folder, never in it. */
+export function besideFolder(folder: string): string {
+    return `${folder === '/' ? '/root' : folder}.worktrees`;
+}
+
+/* The environment of a project the folders are in: the same path in two of them is two folders. */
+export interface RootsPlace {
+    project: PlaceKey;
+    environment: string;
+}
+
+function keyOf({ project, environment }: RootsPlace): string {
+    return `${project} ${environment}`;
+}
+
+// Per project and environment (`keyOf`), each folder's worktree root, as it was decided once.
 const RootsSchema = z.record(z.string(), z.record(z.string(), z.string()));
 type Roots = z.infer<typeof RootsSchema>;
 
 /*
- * The worktree root of every folder inside an instance, decided once per instance and folder and kept under
+ * The worktree root of every folder inside, decided once per project and folder and kept under
  * `$RUIMTE_HOME/environment-worktrees.json`, so worktrees made earlier are found again after a restart: beside the folder
- * (`insideWorktreeRoot`) when the user processes run as may make it there or it already holds something, else under that
- * user's home inside, since a folder such as `/workspaces` is often the system's. A folder not decided yet goes beside
- * it. A person's own worktree folder inside (`Worktrees.rootsInside`) still wins over either.
+ * (`besideFolder`) when the user processes run as may make it there or it already holds something, else under that user's
+ * home inside, since a folder such as `/workspaces` is often the system's. A folder not decided yet goes beside it.
  */
 export class InsideWorktreeRoots {
     private readonly store: JsonFileStore<Roots>;
@@ -38,33 +51,34 @@ export class InsideWorktreeRoots {
         this.roots = this.store.read() ?? {};
     }
 
-    readonly rootOf: WorktreeRootOf = (place, path) => {
+    rootOf(place: RootsPlace, path: string): string {
         const folder = posix.resolve(path);
 
-        return this.roots[place]?.[folder] ?? insideWorktreeRoot(folder);
-    };
+        return this.roots[keyOf(place)]?.[folder] ?? besideFolder(folder);
+    }
 
     /*
      * Decides the root of each folder not decided yet, through `probe` (`WORKTREE_PROBE_SCRIPT` with its arguments, run as
      * the user processes run as). A probe that fails, a folder that is not there and an answer not understood decide
      * nothing, so the next time asks again. `home` is that user's home inside.
      */
-    async decide(place: PlaceKey, paths: readonly string[], home: string, probe: (args: string[]) => Promise<string>): Promise<void> {
-        const undecided = [...new Set(paths.map((path) => posix.resolve(path)))].filter((folder) => this.roots[place]?.[folder] === undefined);
+    async decide(place: RootsPlace, paths: readonly string[], home: string, probe: (args: string[]) => Promise<string>): Promise<void> {
+        const key = keyOf(place);
+        const undecided = [...new Set(paths.map((path) => posix.resolve(path)))].filter((folder) => this.roots[key]?.[folder] === undefined);
 
         if (undecided.length === 0) {
             return;
         }
 
-        const printed = await probe(undecided.flatMap((folder) => [folder, insideWorktreeRoot(folder)])).catch(() => null);
+        const printed = await probe(undecided.flatMap((folder) => [folder, besideFolder(folder)])).catch(() => null);
 
         if (printed === null) {
             return;
         }
 
         const answers = printed.split('\n').map((line) => line.trim());
-        // Read after the probe: another project of the instance may have been decided while it ran.
-        const decided: Record<string, string> = { ...this.roots[place] };
+        // Read after the probe: another folder of the project may have been decided while it ran.
+        const decided: Record<string, string> = { ...this.roots[key] };
         let changed = false;
 
         undecided.forEach((folder, i) => {
@@ -72,9 +86,9 @@ export class InsideWorktreeRoots {
             let root: string | null = null;
 
             if (answer === 'holds' || answer === 'writable') {
-                root = freeRoot(insideWorktreeRoot(folder), folder, Object.values(decided));
+                root = freeRoot(besideFolder(folder), folder, Object.values(decided));
             } else if (answer === 'refused' && home.startsWith('/')) {
-                root = freeRoot(posix.join(posix.resolve(home), 'worktree', posix.basename(folder) || 'root'), folder, Object.values(decided));
+                root = freeRoot(besideFolder(posix.join(posix.resolve(home), posix.basename(folder) || 'root')), folder, Object.values(decided));
             }
             if (root !== null && decided[folder] === undefined) {
                 decided[folder] = root;
@@ -83,7 +97,7 @@ export class InsideWorktreeRoots {
         });
 
         if (changed) {
-            this.roots[place] = decided;
+            this.roots[key] = decided;
             this.store.write(this.roots);
         }
     }

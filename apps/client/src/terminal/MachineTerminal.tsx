@@ -6,7 +6,6 @@ import { useTranslation } from 'react-i18next';
 import { machinePageRouteAvailable } from '@/clients/browser/owner-route';
 import { isDesktop } from '@/desktop/bridge';
 import { useEndpointLabel } from '@/state/endpoints';
-import { isInsideProject, useProject } from '@/state/project';
 import { useServers } from '@/state/server';
 import { useSettings } from '@/state/settings';
 import { useToasts } from '@/state/toasts';
@@ -47,10 +46,7 @@ export function MachineTerminal({ endpointId, sourceId, onFileLinkHover, classNa
      * component renders again, and output alone never renders it, so a clear on each write piled up forever.
      */
     const mayShow = useRef(false);
-    const machinePlatform = useServers((state) => state.byEndpoint[endpointId]?.platform ?? null);
-    // A terminal of a project that lives inside an environment reports its cwd as a POSIX path there, whatever the machine is.
-    const inside = useProject((state) => state.currentEndpointId === endpointId && isInsideProject(state.current));
-    const platform = inside ? null : machinePlatform;
+    const platform = useServers((state) => state.byEndpoint[endpointId]?.platform ?? null);
     // Read at hover time, so a caller's new function never rebinds the links or loses the cwd tracked from output already on screen.
     const fileLinkHover = useRef(onFileLinkHover);
     useImperativeHandle(ref, () => viewRef.current!, []);

@@ -60,7 +60,6 @@ async function setup(withHeads = true) {
         promptOf: () => 'Tidy up'
     };
     const service = new ProvenanceService({
-        fsOf: () => null,
         home,
         locate: () => ({ projectId: 'p1', folder: repo }),
         folderOf: () => repo,

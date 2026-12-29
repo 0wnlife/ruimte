@@ -8,8 +8,7 @@ const ROWS = 32;
 /*
  * The launch sessions over the session manager. A signal goes to the terminal's foreground group
  * as well as to the shell, since an interactive shell ignores SIGTERM and puts its command in a
- * group of its own. Inside an environment both are the exec client's here, so the signal goes through the session, which
- * reaches the process inside.
+ * group of its own.
  */
 export function managerSessions(manager: SessionManager, foregroundGroup: (pid: number) => Promise<number | null>): LaunchSessions {
     return {

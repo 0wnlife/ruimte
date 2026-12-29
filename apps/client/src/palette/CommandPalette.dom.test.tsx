@@ -516,53 +516,6 @@ describe('the order of the actions', () => {
     });
 });
 
-describe('browsing with a project inside an environment open', () => {
-    const FOLDER = '/workspaces/atlas';
-    let machine: FakeMachine;
-
-    beforeEach(async () => {
-        machine = new FakeMachine();
-        machine.answer('fs.browse', ({ partialPath, projectId }) => {
-            const inside = projectId !== undefined;
-            const parentPath = inside ? `${FOLDER}/packages` : partialPath.replace(/\/$/, '');
-            const names = inside ? ['api', 'web'] : ['Desktop'];
-            return { parentPath, exists: true, entries: names.map((name) => ({ name, fullPath: `${parentPath}/${name}`, hasCanvas: false })) };
-        });
-        workspace = await openFakeWorkspace(
-            machine,
-            { views: [] },
-            { activeViewId: null, views: {} },
-            {
-                folder: FOLDER,
-                location: { environment: 'box/containers', instance: 'atlas-dev', title: 'atlas-dev' }
-            }
-        );
-        useEndpoints.getState().setActive('fake-machine');
-        await openPalette(
-            () => useUi.getState().openFolderBrowser(),
-            () => true
-        );
-    });
-
-    afterEach(() => {
-        useEndpoints.getState().setActive(LOCAL_ENDPOINT_ID);
-    });
-
-    test('a relative path completes among its folders there, a path of the machine on the machine, and a folder there opens in the same place', async () => {
-        await type('./packages/');
-        await until(() => labels().join() === '..,api,web');
-        expect(machine.requests('fs.browse').at(-1)).toEqual({ partialPath: './packages/', cwd: FOLDER, projectId: 'project-atlas' });
-
-        await type('/Users/me/');
-        await until(() => labels().includes('Desktop'));
-        expect(machine.requests('fs.browse').at(-1)).toEqual({ partialPath: '/Users/me/' });
-
-        await type(`${FOLDER}/packages/web`);
-        await until(() => machine.requests('fs.browse').at(-1)?.partialPath === `${FOLDER}/packages/web`);
-        expect(machine.requests('fs.browse').at(-1)).toMatchObject({ cwd: FOLDER, projectId: 'project-atlas' });
-    });
-});
-
 describe('a line number after a file name', () => {
     test('finds the file by its name and opens it at that line', async () => {
         const machine = new FakeMachine();

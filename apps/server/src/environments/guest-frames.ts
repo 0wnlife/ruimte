@@ -63,9 +63,9 @@ const StatSchema = z.object({
 
 export const RESULTS = {
     nothing: z.null(),
+    accepted: z.boolean(),
     path: z.string().min(1),
     bytes,
-    accepted: z.boolean(),
     stat: StatSchema,
     listing: z.object({ entries: z.array(StatSchema.extend({ path: z.string(), name: z.string() })), truncated: z.boolean() }),
     names: z.object({ names: z.array(z.object({ name: z.string(), kind })), more: z.boolean() }),

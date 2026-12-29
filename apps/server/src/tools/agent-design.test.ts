@@ -53,7 +53,7 @@ describe('a design agent', () => {
         await mkdir(join(fx.folder, '.ruimte', 'private'), { recursive: true });
         await writeFile(join(fx.folder, '.ruimte', 'private', 'designs'), '');
 
-        await expect(fx.invoke('agent_start', DESIGN_START, 'chat')).rejects.toThrow('is not a folder');
+        await expect(fx.invoke('agent_start', DESIGN_START, 'chat')).rejects.toThrow('ENOTDIR');
         expect(fx.started).toEqual([]);
     });
 

@@ -4,7 +4,7 @@ import { ProjectFsError } from '../disk/fs-error.ts';
 import { projectKey } from '../disk/place-key.ts';
 import type { FsBurst } from '../disk/project-fs.ts';
 import { GuestFs, startGuestFs } from './guest-client.ts';
-import { GUEST_MAX_IN_FLIGHT, GUEST_OP_TIMEOUT_MS, GUEST_READY_TIMEOUT_MS } from './guest-link.ts';
+import { GUEST_KILL_MS, GUEST_LEAVE_MS, GUEST_MAX_IN_FLIGHT, GUEST_OP_TIMEOUT_MS, GUEST_READY_TIMEOUT_MS } from './guest-link.ts';
 import { GUEST_CHUNK, GUEST_MAX_UNBOUNDED_RUNS } from './guest-runs.ts';
 
 type ChatProcess = ReturnType<SpawnChatProcess>;
@@ -51,6 +51,7 @@ function guestWith(options: { stderr?: string } = {}) {
     const sent: Array<{ q: number; op: string; args: Record<string, unknown> }> = [];
     let spawnOptions!: ChatSpawnOptions;
     let ended = false;
+    const signals: unknown[] = [];
     const clock = manualClock();
     const spawn = (given: ChatSpawnOptions): ChatProcess => {
         spawnOptions = given;
@@ -70,7 +71,9 @@ function guestWith(options: { stderr?: string } = {}) {
             },
             stdout: new ReadableStream({ start: (controller) => (toMachine = controller) }),
             stderr: options.stderr === undefined ? undefined : new Response(options.stderr).body!,
-            kill: () => undefined
+            kill: (signal) => {
+                signals.push(signal);
+            }
         };
     };
     const guest = new GuestFs({ place: BOX, command: ['exec', 'box'], cwd: '/', env: {}, spawn, schedule: clock.schedule });
@@ -79,7 +82,7 @@ function guestWith(options: { stderr?: string } = {}) {
 
     const raw = (text: string) => toMachine.enqueue(new TextEncoder().encode(text));
 
-    return { guest, say, raw, settle, sent, clock, exit: (code: number) => spawnOptions.onExit(code), stdinEnded: () => ended };
+    return { guest, say, raw, settle, sent, clock, exit: (code: number) => spawnOptions.onExit(code), stdinEnded: () => ended, signals };
 }
 
 async function readyGuest() {
@@ -265,7 +268,6 @@ test('a program without a deadline is never given up on, and takes no place from
 
     await settle();
     expect(sent).toHaveLength(GUEST_MAX_UNBOUNDED_RUNS + 1);
-    expect(await codeOf(guest.spawn(['git', 'push'], { cwd: '/work', timeoutMs: null }))).toBe('busy');
     say({ a: GUEST_MAX_UNBOUNDED_RUNS + 1, ok: true, r: FILE });
     await stat;
     clock.advance(24 * 60 * 60_000);
@@ -277,6 +279,34 @@ test('a program without a deadline is never given up on, and takes no place from
     await settle();
     say({ a: sent.at(-1)!.q, ok: true, r: { code: 0, truncated: false } });
     expect((await next).code).toBe(0);
+});
+
+test('a program past the limit waits for the end of another, and a cancel takes it out of the queue', async () => {
+    const { guest, say, settle, sent } = await readyGuest();
+    const push = (branch: string, signal?: AbortSignal) => guest.spawn(['git', 'push', branch], { cwd: '/work', timeoutMs: null, signal });
+    const running = Array.from({ length: GUEST_MAX_UNBOUNDED_RUNS }, (_, i) => push(`running-${i}`));
+    const controller = new AbortController();
+    const canceled = codeOf(push('canceled', controller.signal));
+    const next = push('next');
+    const last = codeOf(push('last'));
+
+    await settle();
+    expect(sent).toHaveLength(GUEST_MAX_UNBOUNDED_RUNS);
+    controller.abort();
+    expect(await canceled).toBe('canceled');
+
+    say({ a: 1, ok: true, r: { code: 0, truncated: false } });
+    await running[0];
+    await settle();
+    expect(sent).toHaveLength(GUEST_MAX_UNBOUNDED_RUNS + 1);
+    expect(sent.at(-1)!.args.argv).toEqual(['git', 'push', 'next']);
+    say({ a: sent.at(-1)!.q, ok: false, e: { code: 'not-started', message: 'no git' } });
+    expect(await codeOf(next)).toBe('not-started');
+
+    // One that still waits when the guest ends hears why, like those that ran.
+    guest.end();
+    expect(await last).toBe('ended');
+    expect(await Promise.all(running.slice(1).map(codeOf))).toEqual(running.slice(1).map(() => 'ended'));
 });
 
 test('refuses a timeout no timer can hold instead of ending the program at once', async () => {
@@ -425,6 +455,53 @@ test('once the guest ends, every pending and later call fails with its reason, a
     expect(guest.endReason).toBe('the file guest ended with 1');
     expect(stdinEnded()).toBe(true);
     expect(((await guest.read('/work/a').catch((e: unknown) => e)) as ProjectFsError).code).toBe('ended');
+});
+
+test('a guest gets the time to leave by itself before its exec is signaled', async () => {
+    const { guest, clock, stdinEnded, signals } = await readyGuest();
+
+    guest.end();
+    expect(stdinEnded()).toBe(true);
+    clock.advance(GUEST_LEAVE_MS - 1);
+    expect(signals).toEqual([]);
+    clock.advance(1);
+    expect(signals).toEqual(['SIGTERM']);
+});
+
+test('a guest stuck past its SIGTERM is killed, and one that left on it is not', async () => {
+    const stuck = await readyGuest();
+
+    stuck.guest.end();
+    stuck.clock.advance(GUEST_LEAVE_MS);
+    stuck.clock.advance(GUEST_KILL_MS - 1);
+    expect(stuck.signals).toEqual(['SIGTERM']);
+    stuck.clock.advance(1);
+    expect(stuck.signals).toEqual(['SIGTERM', 'SIGKILL']);
+
+    const left = await readyGuest();
+
+    left.guest.end();
+    left.clock.advance(GUEST_LEAVE_MS);
+    left.exit(0);
+    left.clock.advance(GUEST_KILL_MS);
+    expect(left.signals).toEqual(['SIGTERM']);
+});
+
+test('an exec that ended is not signaled, and one that never answered is at once', async () => {
+    const left = await readyGuest();
+
+    left.guest.end();
+    left.exit(0);
+    left.clock.advance(GUEST_LEAVE_MS);
+    expect(left.signals).toEqual([]);
+
+    const silent = guestWith();
+
+    silent.guest.end();
+    expect(silent.signals).toEqual(['SIGTERM']);
+    silent.clock.advance(GUEST_KILL_MS);
+    expect(silent.signals).toEqual(['SIGTERM', 'SIGKILL']);
+    await silent.guest.ended.catch(() => undefined);
 });
 
 test('a guest that ends before it answers rejects ready with what it said', async () => {

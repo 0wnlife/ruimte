@@ -3,6 +3,8 @@ import { mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AgentLineageStore } from '@adecore/agents/coordination';
 import type { ChatProvider } from '@adecore/agents/providers';
+import { insideOnlyFrom } from '../disk/inside-path.ts';
+import { projectKey } from '../disk/place-key.ts';
 import { shippedProviders } from '../providers/table.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
 import { PeerLinks } from './peer-links.ts';
@@ -29,6 +31,15 @@ async function put(nodeId: string, openedBy: string, extra: { peer?: { machineId
 }
 
 describe('an agent that came from another machine', () => {
+    test('a folder made from its work that exists only inside an environment is untrusted there, and in no other', () => {
+        const [app, twin] = ['app', 'twin'].map((id) => insideOnlyFrom(projectKey(id), ['workspaces', 'app.worktrees', 'sent']));
+        untrusted = new UntrustedFolders({ lineage, folders: () => [app!], cwdOf: () => join(app!, 'src') });
+
+        expect(untrusted.node('sent')).toBe(true);
+        expect(untrusted.inFolder(join(app!, 'a.ts'))).toBe(true);
+        expect(untrusted.inFolder(join(twin!, 'a.ts'))).toBe(false);
+    });
+
     test('the node a machine gave its task is untrusted, and so is an agent it opened', async () => {
         await put('given', 'peer:machine-a:parent', { peer: { machineId: 'machine-a' } });
         await put('child', 'given');
@@ -76,7 +87,7 @@ describe('a folder made from work another machine sent', () => {
         cwds.set('other-chat', join(home, 'elsewhere'));
         expect(untrusted.node('person-chat')).toBe(true);
         expect(untrusted.node('other-chat')).toBe(false);
-        expect(untrusted.inFolder(worktree, null)).toBe(true);
+        expect(untrusted.inFolder(worktree)).toBe(true);
     });
 
     test('a symlink into it does not hide it', async () => {
@@ -85,7 +96,7 @@ describe('a folder made from work another machine sent', () => {
         await symlink(worktree, join(home, 'shortcut'));
         await links.bind('machine-a', 'Studio', 'p');
         await links.recordTask('machine-a', 'given', { projectId: 'p', cwd: worktree, worktree: true });
-        expect(untrusted.inFolder(join(home, 'shortcut'), null)).toBe(true);
+        expect(untrusted.inFolder(join(home, 'shortcut'))).toBe(true);
     });
 
     test('a task in the project folder itself leaves that folder trusted', async () => {
@@ -93,7 +104,7 @@ describe('a folder made from work another machine sent', () => {
         await mkdir(folder, { recursive: true });
         await links.bind('machine-a', 'Studio', 'p');
         await links.recordTask('machine-a', 'given', { projectId: 'p', cwd: folder, worktree: false });
-        expect(untrusted.inFolder(folder, null)).toBe(false);
+        expect(untrusted.inFolder(folder)).toBe(false);
     });
 });
 

@@ -40,6 +40,7 @@ import {
 } from '@adecore/lsp';
 import type { LanguageServerId, LanguageServerState } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
+import { RunsInsideError } from '../disk/machine-start.ts';
 import { errorText } from '../error-text.ts';
 import { reportHelperExit } from '../telemetry/reporter.ts';
 import { realTimers, type Timers } from '../timers.ts';
@@ -145,8 +146,8 @@ export interface LanguageServerOptions {
     clock?: Timers;
     /* The time in milliseconds, which only the decision to start a crashed process again reads. */
     now?: () => number;
-    /* The files of the project, wherever it lives. */
-    files: Pick<ProjectFiles, 'paths' | 'list' | 'exists' | 'read'>;
+    /* The files of the project, wherever its servers run. */
+    files: Pick<ProjectFiles, 'exists' | 'read' | 'startFolder' | 'startRefusal' | 'toProgram'>;
     /* What follows the links of the project's own TypeScript, which is run only on the machine. */
     realPath?: (path: string) => Promise<string>;
     /* False for a server Ruimte did not ship, such as the one an environment has inside, whose exit is no fault of Ruimte's to report. */
@@ -979,8 +980,10 @@ export class LanguageServer {
                 if (generation !== this.generation) {
                     return;
                 }
-                const component = this.spawnComponent(profile, context, generation);
-                this.components.push(component);
+                const component = await this.spawnComponent(profile, context, generation);
+                if (component === null) {
+                    return;
+                }
                 if (profile.name === 'vue') {
                     const typescript = this.components.find((candidate) => candidate.profile.name === 'typescript');
                     if (typescript) {
@@ -1005,7 +1008,7 @@ export class LanguageServer {
         } catch (error) {
             // A stop that came while it started, or closed the connection under its handshake, is no crash.
             if (generation === this.generation) {
-                await this.fail(`The ${this.label} language server did not start: ${errorText(error)}`);
+                await this.fail(error instanceof RunsInsideError ? error.message : `The ${this.label} language server did not start: ${errorText(error)}`);
             }
         }
     }
@@ -1035,7 +1038,9 @@ export class LanguageServer {
                     })
                   : pinnedNativeTypescript(installDirectory),
             ...(this.options.profile.components.some((component) => component.cargoManifests)
-                ? { cargoManifests: topmostManifests(files, await findManifests(files, folder, 'Cargo.toml', CARGO_DEPTH)) }
+                ? {
+                      cargoManifests: topmostManifests(await findManifests(folder, 'Cargo.toml', CARGO_DEPTH)).map((path) => files.toProgram(path))
+                  }
                 : {})
         };
     }
@@ -1083,8 +1088,23 @@ export class LanguageServer {
             return null;
         }
         this.notify();
-        const component = this.spawnComponent(profile, context, generation);
-        this.components.push(component);
+        let component: Component | null;
+        try {
+            component = await this.spawnComponent(profile, context, generation);
+        } catch (error) {
+            if (generation === this.generation) {
+                // A folder nothing may start in is no place for the native server either; any other failure is the sidecar's own.
+                if (error instanceof RunsInsideError) {
+                    await this.fail(error.message);
+                } else {
+                    this.sidecarFailed(`The ${titleOf(profile)} process did not start: ${errorText(error)}`);
+                }
+            }
+            return null;
+        }
+        if (component === null) {
+            return null;
+        }
         this.notify();
         try {
             await this.withinHandshake(component.session.initialize(), profile);
@@ -1113,12 +1133,46 @@ export class LanguageServer {
         component.documents.clear();
         this.release(component);
         void this.end(component);
+        this.sidecarFailed(message);
+    }
+
+    private sidecarFailed(message: string): void {
         this.sidecarFailure = message;
         this.log.push('host', message);
         this.notify();
     }
 
-    private spawnComponent(profile: ComponentProfile, context: LaunchContext, generation: number): Component {
+    /* What the refusal of a start calls this server. */
+    private get program(): string {
+        return `The ${this.label} language server`;
+    }
+
+    /* Ends the server when nothing may start in its folder anymore, with the reason as its failure. */
+    async stopIfRefused(): Promise<void> {
+        if (this.phase === 'stopped' || this.phase === 'crashed') {
+            return;
+        }
+
+        const { generation } = this;
+        const refusal = await this.options.files.startRefusal(this.options.folder, this.program);
+
+        if (refusal !== null && generation === this.generation) {
+            await this.fail(refusal);
+        }
+    }
+
+    /*
+     * Starts one process of the server, the only place that does. It loads the plugins and settings of the folder it works
+     * in, so on the machine it is refused where a process inside an environment can write them. Null when the server
+     * stopped meanwhile.
+     */
+    private async spawnComponent(profile: ComponentProfile, context: LaunchContext, generation: number): Promise<Component | null> {
+        const cwd = await this.options.files.startFolder(this.options.folder, this.program);
+
+        if (generation !== this.generation) {
+            return null;
+        }
+
         const { runtime } = this.options;
         const own = profile.native ? context.typescriptExecutable : (profile.program?.(context) ?? profile.command);
         const env = { ...profile.env, ...(context.buildHeld === true ? this.options.profile.runsBuildCode?.env : {}) };
@@ -1127,13 +1181,13 @@ export class LanguageServer {
                 ? {
                       command: runtime.command,
                       args: [`${context.installDirectory}/node_modules/${profile.entry}`, ...profile.args(context)],
-                      cwd: this.options.folder,
+                      cwd,
                       env: { ...runtime.env, ...env }
                   }
                 : {
                       command: own,
                       args: profile.args(context),
-                      cwd: this.options.folder,
+                      cwd,
                       env,
                       ...(profile.approvedEnv === undefined ? {} : { approvedEnv: profile.approvedEnv })
                   }
@@ -1192,6 +1246,8 @@ export class LanguageServer {
             }),
             session.onCapabilitiesChanged(() => this.refreshed())
         );
+        // In the same step as the spawn, so a stop finds every process that runs.
+        this.components.push(component);
         this.children++;
         void child.exited.then((exit) => {
             this.children--;

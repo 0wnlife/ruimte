@@ -40,8 +40,8 @@ function apiBackend(service: NanoGptService, request: NanoGptService['request'])
 
 /*
  * The chat's commands and file tools run in the daemon, so it works only for a project that runs on the machine. Asked as
- * it starts, at every turn, before each round of tools and before an approved one runs, since its project may be bound to
- * an environment while it runs.
+ * it starts, at every turn, before each request, as each tool starts and before an approved one runs, since its project may
+ * be bound to an environment while it runs.
  */
 export function nanoGptBackend(service: NanoGptService, places: ChatPlaces = MACHINE_PLACES): (given: BackendLaunch, host: BackendHost) => ChatBackend {
     return (given, host) => {
@@ -69,7 +69,16 @@ export function nanoGptBackend(service: NanoGptService, places: ChatPlaces = MAC
             require();
 
             return service.request(url, init);
-        })(launch, host);
+        })(launch, {
+            ...host,
+            onEvent: (event) => {
+                // Said right before the tool runs, with nothing between, and a tool that could not be said does not run.
+                if (event.type === 'tool.started') {
+                    require();
+                }
+                host.onEvent(event);
+            }
+        });
         const sendTurn = backend.sendTurn.bind(backend);
         const respondApproval = backend.respondApproval.bind(backend);
 

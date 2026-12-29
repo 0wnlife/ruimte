@@ -5,7 +5,6 @@ import type { LaunchStatus, Worktree } from '@ruimte/contracts';
 import { makeChatFixture, retire } from '../chat/chat-manager.fixture.test.ts';
 import type { ChatManager } from '../chat/chat-manager.ts';
 import type { ChatRecorder } from '../chat/chat-test-helpers.ts';
-import { instanceKey } from '../disk/place-key.ts';
 import type { OutboxWork, RunBeforeStartEntry } from '../outbox/outbox.ts';
 import { settle as flush } from '../testing/settle.ts';
 import { BeforeStartLaunches, BeforeStartStore, SETUP_LIMIT_MS, type BeforeStartDeps } from './before-start.ts';
@@ -121,7 +120,6 @@ function deps(): BeforeStartDeps {
         outputOf: async () => output,
         projectOf: () => placed,
         isPeerChat: (chatId) => peerChats.has(chatId),
-        placeOf: () => null,
         folderOf: (projectId) => (projectId === 'p1' ? '/repo' : null),
         worktreesOf: async () => worktrees,
         pathInRepo: async () => '',
@@ -694,17 +692,21 @@ describe('a chat of a project whose environment is not ready', () => {
     };
     let ready: boolean;
     let asked: number;
+    let whenAsked: () => void;
 
     beforeEach(async () => {
         ready = true;
         asked = 0;
+        whenAsked = () => undefined;
         setup = new BeforeStartLaunches({
             ...deps(),
             worktreesOf: async () => {
+                const answer = ready;
                 asked += 1;
+                whenAsked();
                 moved();
 
-                return ready ? worktrees : notReady();
+                return answer ? worktrees : notReady();
             }
         });
         await choose();
@@ -714,34 +716,98 @@ describe('a chat of a project whose environment is not ready', () => {
         asked = 0;
     });
 
-    test('waits for it, and its worktree is prepared once it is ready', async () => {
+    /* Works the entry of the chat off up to where it waits. */
+    async function untilItWaits(): Promise<{ work: Promise<void> }> {
         const work = workOff(entries[0]!);
         await until(() => asked === 1);
         await flush();
 
+        return { work };
+    }
+
+    test('waits for it with the reason, and its worktree is prepared once it is ready', async () => {
+        const { work } = await untilItWaits();
+
         expect(runs).toEqual([]);
         expect(manager.core.get('chat-1')?.isRelocating).toBe(true);
         expect(store.isPrepared(WORKTREE, MADE_AT)).toBe(false);
+        expect(notes()).toEqual(['This chat starts once its worktree is prepared, which waits for the environment: Start it first.']);
 
         ready = true;
-        setup.readyAgain(new Set(['p1']));
+        setup.readyAgain();
         await untilRuns(1);
         runs[0]!.end();
         await work;
 
         expect(entries).toEqual([]);
         expect(manager.core.get('chat-1')?.isRelocating).toBe(false);
+        expect(store.isPrepared(WORKTREE, MADE_AT)).toBe(true);
+    });
+
+    test('goes on when it got ready while git was asked', async () => {
+        whenAsked = () => {
+            whenAsked = () => undefined;
+            ready = true;
+            setup.readyAgain();
+        };
+        const work = workOff(entries[0]!);
+        await untilRuns(1);
+        runs[0]!.end();
+        await work;
+
+        expect(entries).toEqual([]);
+    });
+
+    test('waits again when the environment stops right before the task starts', async () => {
+        ready = true;
+        startRefusal = new LaunchError('environment-not-ready', 'Start it first.');
+        whenAsked = () => {
+            // Asked for the chat and for its turn; the start then finds the environment gone.
+            ready = asked < 2;
+        };
+        const work = workOff(entries[0]!);
+        await until(() => asked === 3);
+        await flush();
+        expect(manager.core.get('chat-1')?.isRelocating).toBe(true);
+        expect(store.isPrepared(WORKTREE, MADE_AT)).toBe(false);
+
+        whenAsked = () => undefined;
+        ready = true;
+        startRefusal = null;
+        setup.readyAgain();
+        await untilRuns(1);
+        runs[0]!.end();
+        await work;
+
+        expect(notes()).toContain('Install ended with exit code 0.');
     });
 
     test('can be closed while it waits', async () => {
-        const work = workOff(entries[0]!);
-        await until(() => asked === 1);
-        await flush();
+        const { work } = await untilItWaits();
         await setup.ended('chat-1');
         await work;
 
         expect(runs).toEqual([]);
         expect(entries).toEqual([]);
+    });
+
+    test('starts at once when a person chooses that nothing prepares a worktree', async () => {
+        const { work } = await untilItWaits();
+        await choose(null);
+        setup.choiceChanged('p1');
+        await work;
+
+        expect(runs).toEqual([]);
+        expect(manager.core.get('chat-1')?.isRelocating).toBe(false);
+    });
+
+    test('keeps its entry for the next start when the daemon stops', async () => {
+        const { work } = await untilItWaits();
+        setup.close();
+        await work;
+
+        expect(entries).toHaveLength(1);
+        expect(manager.core.get('chat-1')?.isRelocating).toBe(true);
     });
 
     test('opens with a note that nothing prepared its worktree', async () => {
@@ -754,16 +820,10 @@ describe('a chat of a project whose environment is not ready', () => {
             { kind: 'note', text: 'If this worktree is new, nothing prepared it before this chat: Start it first.' }
         ]);
     });
-});
 
-test('a worktree at the same path in another place is prepared on its own', async () => {
-    await choose();
-    store.markPrepared('p1', WORKTREE, MADE_AT);
-    setup = new BeforeStartLaunches({ ...deps(), placeOf: () => instanceKey('dev/box', 'one') });
-    await open();
-    await untilRuns(1);
-    runs[0]!.end();
-    await Promise.all(working);
+    test('opens without a word in the project folder', async () => {
+        await open('chat-2', '/repo/src');
 
-    expect(runs).toHaveLength(1);
+        expect(manager.core.get('chat-2')?.thread.list()).toEqual([]);
+    });
 });

@@ -2,9 +2,8 @@ import type { GitRepo, UncopiedFile, WorktreeSet } from '@ruimte/contracts';
 import { orAbsent } from '../disk/fs-error.ts';
 import type { FsName } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
-import { folderKey } from './checkpoints.ts';
-import { currentGit, gitInside, gitPaths, gitWithin } from './executor.ts';
-import { makeNewRepoFolder, makeRepoFolder, removeEmptyRepoFolder, removeRepoTree } from './repo-files.ts';
+import { currentGit, gitPaths, gitWithin } from './executor.ts';
+import { makeNewRepoFolder, makeRepoFolder, removeEmptyRepoFolder, removeRepoTree, worktreeFolderMode } from './repo-files.ts';
 import { MAX_REPOS } from './repos.ts';
 import { GitError, verifyRev, whenGitFails } from './run.ts';
 import type { WorktreeAgents } from './worktree-merge.ts';
@@ -120,13 +119,10 @@ export class WorktreeSets {
 
         const branch = 'branch' in want ? want.branch : freeBranch(want.fresh, await this.takenBranches(folder, joining));
         await this.refuseCheckedOut(joining, branch);
-        const { basename, dirname, join, relative } = gitPaths();
-        const place = this.worktrees.checkoutFolder(folder);
-        // Inside an environment that folder is the project folder's own already.
-        const container = gitInside() ? join(place, safeName(branch)) : join(place, folderKey(folder), safeName(branch));
-        await makeRepoFolder(dirname(container), 0o700);
+        const { basename, join, relative } = gitPaths();
+        const container = join(await this.worktrees.roomFor(folder), safeName(branch));
         // Not recursive, so a folder already there (another set, or a worktree of the same repository) refuses before anything is made.
-        if (!(await makeNewRepoFolder(container, 0o700))) {
+        if (!(await makeNewRepoFolder(container, worktreeFolderMode()))) {
             throw new GitError('worktree-taken', `${container} already exists; name another branch.`);
         }
 

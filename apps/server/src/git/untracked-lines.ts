@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { lstat, open, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseNumstat, type Numstat } from './diff.ts';
-import { gitInside } from './executor.ts';
+import { gitSharesDisk } from './executor.ts';
 import { runGit } from './run.ts';
 
 // Git calls a file binary when a NUL shows up this far in (`buffer_is_binary`, xdiff-interface.c).
@@ -69,7 +69,7 @@ function remember(absolute: string, version: string, result: Numstat): void {
  * in a process of its own: every line added, or binary. Anything but a regular file is null.
  */
 export async function untrackedNumstat(root: string, path: string, now: number = Date.now()): Promise<Numstat | null> {
-    if (gitInside()) {
+    if (!gitSharesDisk(root)) {
         return await numstatByGit(root, path);
     }
 

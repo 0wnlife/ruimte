@@ -1,4 +1,4 @@
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import {
     ErrorCodes,
@@ -24,6 +24,7 @@ import {
     type WorkspaceEditSource
 } from '@adecore/lsp';
 import { KeyedSerializer } from '@adecore/utils/async';
+import { isWithin } from '@adecore/utils/path';
 import {
     LANGUAGE_ERROR_CODES,
     LANGUAGE_METHODS,
@@ -60,6 +61,7 @@ import type {
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
 import type { FileDownload } from '../disk/download.ts';
+import { ifInside } from '../disk/machine-start.ts';
 import type { PlaceKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
 import { realTimers, type Timers } from '../timers.ts';
@@ -72,9 +74,11 @@ import { InsideStubs, type InsidePhpPaths } from './inside-stubs.ts';
 import {
     catalogPrograms,
     insideProfile,
+    insideSql,
     missingInside,
     missingOwnInside,
     NO_ENVIRONMENTS,
+    sameHome,
     type InsideExec,
     type InsideHome,
     type LanguageInside,
@@ -101,7 +105,7 @@ import {
     type ProjectFacts,
     type ProjectSqlSettings
 } from './profiles.ts';
-import { InsideFiles, MachineFiles, type AgentWorktrees, type MachineFilesOptions } from './project-files.ts';
+import { LinkedFiles, MachineFiles, type AgentWorktrees, type MachineFilesOptions } from './project-files.ts';
 import { bunRuntime, runCommand, spawnLanguageProcess, type LanguageRuntime, type RunCommand, type SpawnLanguageProcess } from './runtime.ts';
 import { LanguageServer, levelOf, MERGE_DEADLINE_MS, titleOf, type LanguageServerHooks, type SharedDocument } from './server.ts';
 import { StorageGate } from './storage-gate.ts';
@@ -167,6 +171,8 @@ interface LanguageHostOptions extends MachineFilesOptions {
     folderOf(projectId: string): string | null;
     /* The clients that have the project open, which hear its diagnostics and statuses. */
     holders(projectId: string): string[];
+    /* The line a client's file requests stop at; a file under the machine's own state is refused. */
+    machineHome: { refuse(path: string): Promise<void> };
     runtime?: LanguageRuntime;
     spawn?: SpawnLanguageProcess;
     run?: RunCommand;
@@ -174,7 +180,7 @@ interface LanguageHostOptions extends MachineFilesOptions {
     findProgram?: (program: string) => string[];
     clock?: Timers;
     now?: () => number;
-    /* The projects that live inside an environment, whose servers run there; without it every project is on the machine. */
+    /* The projects whose servers run inside an environment; without it those of every project run on the machine. */
     inside?: LanguageInside;
     /* The servers of a person's own; by default the file beside the installs. */
     custom?: CustomLanguageServers;
@@ -200,7 +206,7 @@ export interface PhpCache {
     hold<T>(work: () => Promise<T>): Promise<T>;
 }
 
-/* A project as far as where its files are: its folder, on the machine or in an instance. */
+/* A project as far as where its files are and its servers run. */
 interface MachinePlace {
     projectId: string;
     folder: string;
@@ -212,7 +218,7 @@ interface InsidePlace {
     projectId: string;
     folder: string;
     inside: InsideHome;
-    files: InsideFiles;
+    files: LinkedFiles;
 }
 
 type ProjectPlace = MachinePlace | InsidePlace;
@@ -345,9 +351,9 @@ export class LanguageHost {
     private readonly inside: LanguageInside;
     /* The servers the environments of projects inside have. */
     private readonly programs: InsidePrograms;
-    /* What follows an environment that came or went, one at a time per project. */
+    /* What follows an environment that came or went, or a project that was linked or unlinked, one at a time per project. */
     private readonly insideTurns = new KeyedSerializer();
-    private readonly unhearReady: () => void;
+    private readonly unhearPlaces: () => void;
     private readonly hooks: LanguageServerHooks = {
         status: (server) => {
             this.toHolders(server.projectId, { event: 'language.status', payload: { projectId: server.projectId, status: this.statusNow(server) } });
@@ -412,7 +418,7 @@ export class LanguageHost {
             wanted: (folder) => this.wantedInside(folder),
             changed: (projectId, servers) => this.insideProgramsChanged(projectId, servers)
         });
-        this.unhearReady = this.inside.onReadyChange((key) => this.insideReadyChanged(key));
+        this.unhearPlaces = this.inside.onChange((key) => this.placeChanged(key));
         this.custom = options.custom ?? new CustomLanguageServers({ path: join(options.root, 'custom.json') });
         this.worktreeBuild = options.worktreeBuild ?? new WorktreeBuildChoices({ path: join(options.root, 'worktree-build.json') });
         this.clock = options.clock ?? realTimers;
@@ -442,6 +448,7 @@ export class LanguageHost {
     async status(projectId: string): Promise<LanguageServerStatus[]> {
         // A person looks at the servers here, which is when a checkout that changed since its build is worth knowing about.
         await this.installer.refreshCheckouts();
+        await this.settlePlace(projectId);
         const project = this.projects.get(projectId) ?? null;
         const place = this.placeOf(projectId);
         // A server of a person's own runs inside too, its command looked up there (`wantedInside`).
@@ -529,7 +536,7 @@ export class LanguageHost {
             await this.worktreeBuild.set(worktrees.main, on);
             for (const project of this.projects.values()) {
                 // One that cannot be read now has nothing running that builds, and takes the choice once its environment is back.
-                if ((await project.files.agentWorktrees(project.folder).catch(() => null))?.main === worktrees.main) {
+                if ((await this.worktreesOf(project).catch(() => null))?.main === worktrees.main) {
                     await this.applyBuildHold(project);
                 }
             }
@@ -679,7 +686,7 @@ export class LanguageHost {
             };
             document[as].add(holder);
             project.documents.set(absolutePath, document);
-            project.watcher?.addDirectory(project.files.paths.dirname(absolutePath));
+            project.watcher?.addDirectory(dirname(absolutePath));
             for (const kind of kinds) {
                 this.ensureServer(project, kind).attach(document);
             }
@@ -706,15 +713,11 @@ export class LanguageHost {
      * A file was written. The servers hear `didSave` only when the text is the one they hold for that
      * document; any other write is not their document's, so nothing is sent.
      */
-    async saved(absolutePath: string, text: string, projectId?: string): Promise<void> {
-        // A write inside names its project, whose path may read the same as one here; a write here is never a file inside.
-        const named = projectId === undefined ? undefined : this.projects.get(projectId);
-        const inside = named !== undefined && named.inside !== null ? named : null;
-        const projects = inside === null ? [...this.projects.values()].filter((project) => project.inside === null) : [inside];
-        const path = (inside?.files ?? this.machine).paths.resolve(absolutePath);
+    async saved(absolutePath: string, text: string): Promise<void> {
+        const path = resolve(absolutePath);
 
         await Promise.all(
-            projects.flatMap((project) => {
+            [...this.projects.values()].flatMap((project) => {
                 const document = project.documents.get(path);
 
                 if (document === undefined || document.mirror.text !== text) {
@@ -879,16 +882,28 @@ export class LanguageHost {
      */
     async sqlChanged(projectId: string): Promise<void> {
         const project = this.projects.get(projectId);
-        const read = this.options.sqlSettings;
-        if (!project || read === undefined) {
+        // One whose environment is away hears of it once that is back.
+        if (!project || this.options.sqlSettings === undefined || project.files.notReady() !== null) {
             return;
         }
         const readers = [...project.servers.values()].filter((server) => server.readsSettings());
         if (readers.length === 0) {
             return;
         }
-        const settings = await read(projectId);
+        const settings = await this.sqlSettingsOf(project);
         await Promise.all(readers.map((server) => server.reconfigure(settings)));
+    }
+
+    private async sqlSettingsOf(project: ProjectLanguage): Promise<ProjectSqlSettings | null> {
+        const settings = (await this.options.sqlSettings?.(project.projectId)) ?? null;
+
+        if (settings === null || project.inside === null) {
+            return settings;
+        }
+
+        const { files } = project;
+
+        return insideSql(settings, (path) => (files.shows(path) ? files.toProgram(path) : null));
     }
 
     /* Files outside the project folder that the servers of every project may watch changed, such as a schema snapshot the daemon wrote. */
@@ -1027,8 +1042,24 @@ export class LanguageHost {
         }
     }
 
+    /*
+     * Ends every server in a folder where nothing may start on this machine anymore, since a project went into an
+     * environment or that one shows another folder. A server reads its folder for as long as it runs, not only at its start.
+     * One that runs inside an environment is where it belongs and goes on.
+     */
+    async stopRefused(): Promise<void> {
+        const projects = [...this.projects.values(), ...this.ending];
+
+        await Promise.all(projects.flatMap((project) => [...project.servers.values()].map((server) => server.stopIfRefused())));
+    }
+
+    /* The worktrees of agents in the repository of a folder. None where git may not start: no server runs there either, and says so itself. */
+    private worktreesOf({ files, folder }: ProjectPlace): Promise<AgentWorktrees | null> {
+        return files.agentWorktrees(folder).catch(ifInside(null));
+    }
+
     async close(): Promise<void> {
-        this.unhearReady();
+        this.unhearPlaces();
         await Promise.all([...this.projects.keys()].map((projectId) => this.end(projectId)));
     }
 
@@ -1078,24 +1109,39 @@ export class LanguageHost {
      * `held` are the kinds that would serve it but build code, in a worktree whose build code a person has not allowed.
      */
     private async kindsFor(project: ProjectLanguage, languageId: string, storedPath: string): Promise<{ kinds: LanguageServerId[]; held: LanguageServerId[] }> {
+        const { files } = project;
+        const judged = await this.judgeKinds(project, languageId, storedPath);
+
+        // Linked or unlinked meanwhile: what was judged for the place the project left says nothing about where it is now.
+        return project.files === files ? judged : await this.kindsFor(project, languageId, storedPath);
+    }
+
+    private async judgeKinds(
+        project: ProjectLanguage,
+        languageId: string,
+        storedPath: string
+    ): Promise<{ kinds: LanguageServerId[]; held: LanguageServerId[] }> {
+        if (!project.files.shows(resolve(project.folder, storedPath))) {
+            return { kinds: [], held: [] };
+        }
         const primary = await this.primaryKindFor(project, kindForLanguage(languageId, storedPath));
         const candidates = [
             ...additionKindsForLanguage(languageId).map((kind) => [kind, KIND_PROFILES[kind]] as const),
             ...alongsideKindsForPath(storedPath).filter(([kind]) => kind !== primary)
         ];
         const kinds: LanguageServerId[] = primary === null ? [] : [primary];
-        // Work another machine sent is judged where it lies: a path inside under its instance's key, never by the bare path.
         const { files, folder } = project;
-        const untrusted = files.untrusted(folder) || files.untrusted(files.paths.resolve(folder, storedPath));
+        const untrusted = (await files.untrusted(folder)) || (await files.untrusted(resolve(folder, storedPath)));
         if (untrusted) {
             // A server of a person's own may run anything of the folder too, so it stays off there with the catalog's that do.
             return { kinds: primary === null || KIND_PROFILES[primary].runsProjectCode === true ? [] : [primary], held: [] };
         }
         if (candidates.length > 0) {
             const facts: ProjectFacts = {
-                packageJson: await files.read(files.paths.join(folder, 'package.json')),
-                has: (file) => files.exists(files.paths.join(folder, file)),
-                find: (file, depth) => findManifests(files, folder, file, depth)
+                folder,
+                packageJson: await files.read(join(folder, 'package.json')),
+                exists: (path) => files.exists(path),
+                find: (file, depth) => findManifests(folder, file, depth)
             };
             const active = await Promise.all(candidates.map(([, needs]) => activates(needs, facts)));
             kinds.push(...candidates.filter((_, index) => active[index]).map(([kind]) => kind));
@@ -1122,7 +1168,7 @@ export class LanguageHost {
         }
 
         await this.refreshStanding(project);
-        const documentHeld = !project.buildHeld && (await this.standingOf(project, project.files.paths.resolve(project.folder, storedPath))).held;
+        const documentHeld = !project.buildHeld && (await this.standingOf(project, resolve(project.folder, storedPath))).held;
         const held = kinds.filter((kind) => {
             const build = buildCodeOf(kind);
 
@@ -1138,11 +1184,12 @@ export class LanguageHost {
      * a person turned building on for it, which is what lets them turn it off again. While the worktrees cannot be read,
      * which is how an environment that is not ready answers, nothing says that building is allowed, so it is held.
      */
-    private async standingOf({ files, folder }: ProjectPlace, path: string): Promise<{ held: boolean; allowed: boolean }> {
+    private async standingOf(place: ProjectPlace, path: string): Promise<{ held: boolean; allowed: boolean }> {
+        const { files } = place;
         let worktrees: AgentWorktrees | null;
 
         try {
-            worktrees = await files.agentWorktrees(folder);
+            worktrees = await this.worktreesOf(place);
         } catch {
             return { held: true, allowed: false };
         }
@@ -1159,7 +1206,7 @@ export class LanguageHost {
             const real = await files.real(path);
             const roots = await Promise.all(worktrees.paths.map((root) => files.real(root)));
 
-            return { held: roots.some((root) => files.within(root, real)), allowed: false };
+            return { held: roots.some((root) => isWithin(root, real)), allowed: false };
         } catch {
             return { held: true, allowed: false };
         }
@@ -1187,7 +1234,7 @@ export class LanguageHost {
         if (project.vue !== undefined) {
             return Promise.resolve(project.vue);
         }
-        project.vueCheck ??= project.files.read(project.files.paths.join(project.folder, 'package.json')).then((text) => {
+        project.vueCheck ??= project.files.read(join(project.folder, 'package.json')).then((text) => {
             project.vue ??= usesVue(text);
             return project.vue;
         });
@@ -1222,9 +1269,9 @@ export class LanguageHost {
         if (resolved === null) {
             throw new LanguageError(LANGUAGE_ERROR_CODES.badPath, `${storedPath} cannot be resolved`);
         }
-        const absolutePath = project.files.paths.resolve(resolved);
+        const absolutePath = resolve(resolved);
         try {
-            await project.files.refuse(absolutePath);
+            await this.options.machineHome.refuse(absolutePath);
         } catch (error) {
             if (error instanceof CodedError) {
                 throw new LanguageError(LANGUAGE_ERROR_CODES.badPath, error.message);
@@ -1237,7 +1284,7 @@ export class LanguageHost {
     private findDocument(target: LanguageDocumentTargetPayload): { project: ProjectLanguage; document: SharedDocument } | null {
         const project = this.projects.get(target.projectId);
         const resolved = project ? resolveStoredPath(project.folder, target.path) : null;
-        const document = project && resolved !== null ? project.documents.get(project.files.paths.resolve(resolved)) : undefined;
+        const document = project && resolved !== null ? project.documents.get(resolve(resolved)) : undefined;
         return project && document ? { project, document } : null;
     }
 
@@ -1293,9 +1340,9 @@ export class LanguageHost {
                 clock: this.clock,
                 now: this.options.now,
                 files: project.files,
-                ownTypescript: !project.files.untrusted(project.folder),
+                ownTypescript: this.options.untrusted?.(project.folder) !== true,
                 buildHeld: () => project.buildHeld,
-                ...(this.options.sqlSettings === undefined ? {} : { sqlSettings: () => this.options.sqlSettings!(project.projectId) }),
+                sqlSettings: () => this.sqlSettingsOf(project),
                 hooks: this.hooks
             });
             project.servers.set(kind, server);
@@ -1308,6 +1355,7 @@ export class LanguageHost {
      * files read through the project's file system. Nothing of the install on the machine goes in.
      */
     private insideServer(project: ProjectLanguage & InsidePlace, kind: LanguageServerId): LanguageServer {
+        const { projectId, folder, inside: home, files } = project;
         // How a program runs there, as the last start found it.
         let exec: InsideExec | null = null;
         // PHP reads the machine's stubs as copied inside, as of the last start; the reason when they could not be.
@@ -1321,16 +1369,16 @@ export class LanguageHost {
         return new LanguageServer({
             kind,
             profile,
-            projectId: project.projectId,
-            folder: project.folder,
+            projectId,
+            folder,
             installDirectory: () => '',
             native: () => null,
             isInstalled: () => this.isInstalledFor(project, kind),
             // A start finds the environment as it is now, which a restart of it may have changed.
             beforeSpawn: async () => {
-                exec = await this.inside.exec(project.projectId, project.folder);
+                exec = await this.inside.exec(projectId, folder);
                 if (kind === 'php-native') {
-                    php = await this.phpInside(project).catch((error: unknown) => new Error(errorText(error)));
+                    php = await this.phpInside({ projectId, folder, inside: home, files }).catch((error: unknown) => new Error(errorText(error)));
                 }
             },
             spawn: (spec) => {
@@ -1338,19 +1386,19 @@ export class LanguageHost {
                     throw php;
                 }
                 if (exec === null) {
-                    throw new Error(`${project.inside.title} is not ready`);
+                    throw new Error(`${home.title} is not ready`);
                 }
                 return exec.spawn(spec);
             },
             runtime: this.options.runtime ?? bunRuntime(),
             clock: this.clock,
             now: this.options.now,
-            files: project.files,
+            files,
             reportsExits: false,
             // The TypeScript of the install is on the machine; inside, the server brings its own.
             ownTypescript: false,
             buildHeld: () => project.buildHeld,
-            ...(this.options.sqlSettings === undefined ? {} : { sqlSettings: () => this.options.sqlSettings!(project.projectId) }),
+            sqlSettings: () => this.sqlSettingsOf(project),
             hooks: this.hooks
         });
     }
@@ -1405,15 +1453,72 @@ export class LanguageHost {
         }
     }
 
-    /* An instance became ready or stopped being so, which every project open in it follows. */
-    private insideReadyChanged(key: PlaceKey): void {
+    /* An environment became ready or stopped being so, or a project was linked or unlinked, which every open project it is about follows. */
+    private placeChanged(key: PlaceKey): void {
         for (const project of this.projects.values()) {
-            if (project.inside !== null && project.inside.key === key) {
+            if (project.inside?.key === key || this.inside.homeOf(project.projectId)?.key === key) {
                 void bestEffort(
                     'follow an environment that came or went',
-                    this.insideTurns.run(project.projectId, () => this.followInside(project))
+                    this.insideTurns.run(project.projectId, () => this.followPlace(project))
                 );
             }
+        }
+    }
+
+    /* Waits until an open project that was just linked or unlinked has its servers where it runs now, so no answer is about the place it left. */
+    private async settlePlace(projectId: string): Promise<void> {
+        const project = this.projects.get(projectId);
+
+        if (project !== undefined && !sameHome(project.inside, this.inside.homeOf(projectId))) {
+            await this.insideTurns.run(projectId, () => this.followPlace(project));
+        }
+    }
+
+    private async followPlace(project: ProjectLanguage): Promise<void> {
+        const home = this.inside.homeOf(project.projectId);
+
+        if (this.projects.get(project.projectId) !== project) {
+            return;
+        }
+        if (!sameHome(project.inside, home)) {
+            await this.moveServers(project);
+        } else if (project.inside !== null) {
+            await this.followInside(project);
+        }
+    }
+
+    /*
+     * The folder of an open project was linked to an environment, to another one, or unlinked. No server goes on where the
+     * project no longer runs: each ends there, and only then does every open document, whose path and text stay as they are,
+     * get the servers of the place it runs in now.
+     */
+    private async moveServers(project: ProjectLanguage): Promise<void> {
+        const left: ProjectLanguage = { ...project, servers: new Map(project.servers) };
+        const served = new Map([...project.documents.values()].map((document) => [document, document.kinds]));
+        const { inside, files } = this.placeAt(project.projectId, project.folder);
+
+        project.watcher?.close();
+        project.servers.clear();
+        Object.assign(project, { inside, files, watcher: null });
+        this.programs.forget(project.projectId);
+        for (const document of served.keys()) {
+            document.kinds = [];
+        }
+        this.ending.add(left);
+        await Promise.all([...left.servers.values()].map((server) => bestEffort('stop a server where its project no longer runs', server.stop())));
+        this.ending.delete(left);
+        for (const [document, kinds] of served) {
+            document.reported = undefined;
+            for (const kind of isOpenIn(project, document) ? kinds : []) {
+                this.clearDiagnostics(project, document, kind);
+            }
+        }
+        if (this.projects.get(project.projectId) !== project) {
+            return;
+        }
+        await this.applyBuildHold(project);
+        for (const kind of left.servers.keys()) {
+            await this.announce(project, kind);
         }
     }
 
@@ -1437,13 +1542,15 @@ export class LanguageHost {
             return;
         }
         this.syncWatcher(project.projectId);
-        await this.programs.look(project);
+        // Before the look starts what is down: a file the environment turns out not to show has no server to wait for.
+        await this.applyBuildHold(project);
         if (current()) {
-            await this.applyBuildHold(project);
+            await this.programs.look(project);
         }
         if (!current()) {
             return;
         }
+        await bestEffort('tell the servers of an environment that is back what the SQL is read against', this.sqlChanged(project.projectId));
         for (const server of project.servers.values()) {
             if (server.documentCount > 0) {
                 void bestEffort('start a server of an environment that is back', server.state === 'crashed' ? server.restart() : server.ensureStarted());
@@ -1461,10 +1568,15 @@ export class LanguageHost {
         if (folder === null) {
             return null;
         }
-        const inside = this.inside.locationOf(projectId);
-        return inside === null
-            ? { projectId, folder, inside, files: this.machine }
-            : { projectId, folder, inside, files: new InsideFiles(this.inside, projectId, inside, this.options) };
+        return this.placeAt(projectId, folder);
+    }
+
+    private placeAt(projectId: string, folder: string): ProjectPlace {
+        const inside = this.inside.homeOf(projectId);
+        if (inside === null) {
+            return { projectId, folder, inside, files: this.machine };
+        }
+        return { projectId, folder, inside, files: new LinkedFiles(this.inside, projectId, inside, this.options) };
     }
 
     /* A text file of a project as an agent's call reads it, where the project lives; null for a project this machine does not know. */
@@ -1542,13 +1654,9 @@ export class LanguageHost {
         if (project.watcher !== null) {
             return;
         }
-        const watching = project.files.watching();
-        if (watching === null) {
-            return;
-        }
         const watcher = new ProjectFileWatcher({
             folder: project.folder,
-            ...watching,
+            ...project.files.watching(),
             wants: (path) =>
                 [...project.servers.values()].some((server) =>
                     ([1, 2, 3] as const).some((type) => watchesFile(server.watchedFiles(), project.folder, path, type))
@@ -1560,7 +1668,7 @@ export class LanguageHost {
             }
         });
         for (const document of project.documents.values()) {
-            watcher.addDirectory(project.files.paths.dirname(document.absolutePath));
+            watcher.addDirectory(dirname(document.absolutePath));
         }
         project.watcher = watcher;
     }
@@ -1829,8 +1937,8 @@ export class LanguageHost {
             return [];
         }
         const moved: RenamedFile = {
-            oldUri: pathToFileUri(project.files.paths.resolve(from)),
-            newUri: pathToFileUri(project.files.paths.resolve(to)),
+            oldUri: pathToFileUri(resolve(from)),
+            newUri: pathToFileUri(resolve(to)),
             directory: await project.files.isFolder(from)
         };
         return this.passFilesBy(
@@ -1851,7 +1959,7 @@ export class LanguageHost {
             await file.move();
             return [];
         }
-        const made: CreatedFile = { uri: pathToFileUri(project.files.paths.resolve(path)), directory };
+        const made: CreatedFile = { uri: pathToFileUri(resolve(path)), directory };
         return this.passFilesBy(
             clientId,
             project,
@@ -1870,7 +1978,7 @@ export class LanguageHost {
             await file.move();
             return [];
         }
-        const gone: DeletedFile = { uri: pathToFileUri(project.files.paths.resolve(path)), directory: await project.files.isFolder(path) };
+        const gone: DeletedFile = { uri: pathToFileUri(resolve(path)), directory: await project.files.isFolder(path) };
         return this.passFilesBy(
             clientId,
             project,
@@ -1937,7 +2045,7 @@ export class LanguageHost {
                 edited.push(path);
                 const open = this.heldDocument(project, step.uri);
                 if (open === undefined) {
-                    await project.files.refuse(path);
+                    await this.options.machineHome.refuse(path);
                     onDisk.push(() => file.write(path, step.after));
                     continue;
                 }
@@ -1955,7 +2063,7 @@ export class LanguageHost {
                         `The edit of a ${what} would move, replace or delete ${path}, which an editor holds open`
                     );
                 }
-                await project.files.refuse(path);
+                await this.options.machineHome.refuse(path);
             }
             if (step.kind === 'create') {
                 edited.push(paths[0]!);
@@ -2005,7 +2113,7 @@ export class LanguageHost {
                 if (path === null) {
                     return null;
                 }
-                await project.files.refuse(path);
+                await this.options.machineHome.refuse(path);
                 const text = await project.files.read(path);
                 const read = project.documents.get(path);
                 // A server puts a version in its edit of a file an agent reads, which says something only while the disk has that text.
@@ -2014,18 +2122,18 @@ export class LanguageHost {
                 }
                 return text === null ? null : { text, version: null, open: false };
             },
-            exists: (uri) => this.askOfPath(project, uri, (path) => project.files.exists(path)),
-            isFolder: (uri) => this.askOfPath(project, uri, (path) => project.files.isFolder(path))
+            exists: (uri) => this.askOfPath(uri, (path) => project.files.exists(path)),
+            isFolder: (uri) => this.askOfPath(uri, (path) => project.files.isFolder(path))
         };
     }
 
     /* What `ask` says of the file a uri names, after the line a file read stops at; false for a uri that names no file. */
-    private async askOfPath(project: ProjectLanguage, uri: string, ask: (path: string) => Promise<boolean>): Promise<boolean> {
+    private async askOfPath(uri: string, ask: (path: string) => Promise<boolean>): Promise<boolean> {
         const path = fileUriToPath(uri);
         if (path === null) {
             return false;
         }
-        await project.files.refuse(path);
+        await this.options.machineHome.refuse(path);
         return ask(path);
     }
 

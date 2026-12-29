@@ -29,9 +29,7 @@ import {
 import { groupBySection, matches, type Entry, type PaletteContext, type PaletteModeView } from '@/palette/palette-entries';
 import { PaletteEntryItem } from '@/palette/PaletteEntryItem';
 import { endsWithSeparator, parentOf, separatorFor, shownPath } from '@/paths/machine-path';
-import { insideRootsOf, isInsideRoots } from '@/paths/project-platform';
 import { newChatOn } from '@/project/new-chat';
-import { openFolderOn } from '@/project/open';
 import { openFolderAction } from '@/project/open-actions';
 import { usePulsarAccount } from '@/pulsar/account';
 import { LOCAL_ENDPOINT_ID, useEndpoints } from '@/state/endpoints';
@@ -65,28 +63,6 @@ async function requestBrowse(endpointId: string, partialPath: string, cwd: strin
     } catch (e) {
         return { result: null, failure: messageOf(e, i18next.t('shell:palette.unreadablePath')) };
     }
-}
-
-/* Whether a typed path names a folder inside the open project's environment: relative to its folder, or in its own folders there. */
-function browsesInside(folder: string, path: string, worktreeRoots: readonly string[] | undefined): boolean {
-    const trimmed = path.trim();
-    if (trimmed.startsWith('~')) {
-        return false;
-    }
-    return !trimmed.startsWith('/') || isInsideRoots(insideRootsOf(folder, worktreeRoots), posixResolve(folder, trimmed));
-}
-
-/* A POSIX path against a folder, `.` and `..` taken out, as a path inside an environment is on every machine. */
-function posixResolve(folder: string, path: string): string {
-    const parts: string[] = [];
-    for (const part of `${path.startsWith('/') ? '' : `${folder}/`}${path}`.split('/')) {
-        if (part === '..') {
-            parts.pop();
-        } else if (part !== '' && part !== '.') {
-            parts.push(part);
-        }
-    }
-    return `/${parts.join('/')}`;
 }
 
 /* What a listing is of. The separator is one no path can carry, so two of them never read as one. */
@@ -131,7 +107,6 @@ export function usePaletteBrowse(context: PaletteContext, blocked: boolean) {
     const { t } = useTranslation(['shell', 'common']);
     const { open, query, setQuery, close } = context;
     const folder = useProject((s) => shownFolderOf(s.current));
-    const location = useProject((s) => s.current?.location);
     const currentEndpointId = useProject((s) => s.currentEndpointId);
     const endpoints = useEndpoints((s) => s.endpoints);
     const activeId = useEndpoints((s) => s.activeId);
@@ -161,20 +136,8 @@ export function usePaletteBrowse(context: PaletteContext, blocked: boolean) {
     const linkWait = browse !== null && !browse.machines ? (browse.link ?? null) : null;
     const browseRow = machines.find((row) => row.endpointId === browseEndpointId) ?? null;
 
-    /*
-     * A relative path counts from the open project's folder, and that folder is on one machine. For a project inside an
-     * environment the folder is a path there: a relative path and one in the project's own folders browse inside it, any
-     * other path the machine's own. Kept by hand: an effect depends on it.
-     */
-    const cwdFor = useCallback(
-        (endpointId: string, path: string): string | null => {
-            if (currentEndpointId !== endpointId) {
-                return null;
-            }
-            return location === undefined || folder === null || browsesInside(folder, path, location.worktreeRoots) ? folder : null;
-        },
-        [currentEndpointId, folder, location]
-    );
+    /* A relative path counts from the open project's folder, and that folder is on one machine. Kept by hand: an effect depends on it. */
+    const cwdFor = useCallback((endpointId: string): string | null => (currentEndpointId === endpointId ? folder : null), [currentEndpointId, folder]);
 
     /* A typed path browses the machine the app is pointed at, which the idle row of the web client is not. A step made
        while blocked would put its start folder in the field of the search once that is cleared. */
@@ -225,7 +188,7 @@ export function usePaletteBrowse(context: PaletteContext, blocked: boolean) {
         // Nothing on screen yet is nothing to hold back, so the first listing goes out without the wait.
         const timer = window.setTimeout(
             () => {
-                void requestBrowse(browseEndpointId, query, cwdFor(browseEndpointId, query)).then((answer) => {
+                void requestBrowse(browseEndpointId, query, cwdFor(browseEndpointId)).then((answer) => {
                     if (mine !== generation.current) {
                         return;
                     }
@@ -260,7 +223,7 @@ export function usePaletteBrowse(context: PaletteContext, blocked: boolean) {
     const navigateTo = useCallback(
         async (path: string, endpointId: string): Promise<void> => {
             const mine = ++generation.current;
-            const answer = await requestBrowse(endpointId, path, cwdFor(endpointId, path));
+            const answer = await requestBrowse(endpointId, path, cwdFor(endpointId));
             if (mine !== generation.current) {
                 return;
             }
@@ -275,7 +238,7 @@ export function usePaletteBrowse(context: PaletteContext, blocked: boolean) {
             const { platform: machinePlatform, startFolder } = serverInfoOf(endpointId);
             const { start: from, home } = browseStart(startFolder, separatorFor(machinePlatform));
             const mine = ++generation.current;
-            const answer = await requestBrowse(endpointId, from, cwdFor(endpointId, from));
+            const answer = await requestBrowse(endpointId, from, cwdFor(endpointId));
             if (mine !== generation.current) {
                 return;
             }
@@ -379,11 +342,6 @@ export function usePaletteBrowse(context: PaletteContext, blocked: boolean) {
     /* The main column says how the open goes from here, and why it failed, so the palette is out of the way at once. */
     const submitPath = (path: string): void => {
         close();
-        // A folder of a project inside an environment opens as a project in the same place, never as a folder of the machine.
-        if (location !== undefined && folder !== null && browseEndpointId === currentEndpointId && browsesInside(folder, path, location.worktreeRoots)) {
-            void openFolderOn(browseEndpointId, posixResolve(folder, path), offer === 'create', location);
-            return;
-        }
         openFolderAction(browseEndpointId, path, offer === 'create');
     };
 

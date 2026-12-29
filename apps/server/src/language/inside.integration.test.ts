@@ -5,12 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeWatch } from '@adecore/agents/testing';
 import { pathToFileUri } from '@adecore/lsp';
+import { insideOnlyFrom } from '../disk/inside-path.ts';
+import { projectKey } from '../disk/place-key.ts';
+import { readyFs } from '../disk/project-fs.ts';
 import { Environments } from '../environments/environments.ts';
-import type { InsideLocation } from '../environments/location.ts';
 import type { EnvironmentProvider } from '../environments/provider.ts';
-import { projectOverlays } from '../projects/overlays.ts';
-import { projectLinks } from '../projects/project-file-test-helpers.ts';
-import { ProjectStore } from '../projects/project-store.ts';
 import { LanguageHost } from './host.ts';
 import { environmentLanguage } from './inside-exec.ts';
 import { nativeProgramFile, nativeStubsOf } from './native.ts';
@@ -18,15 +17,17 @@ import { spawnLanguageProcess } from './runtime.ts';
 import { eventually } from './test-integration.ts';
 
 /*
- * A language server of a project that lives inside an environment, end to end: a provider whose exec prefix only names
- * the instance (`env RUIMTE_TEST_INSTANCE=<id>`), so "inside" is a folder on this machine, with the real boot script, the
+ * A language server of a project that is linked to an environment, end to end: a provider whose exec prefix only sets a
+ * variable (`env RUIMTE_TEST_INSIDE=box`), so "inside" is this machine too and shows the project's folder where it is, with the real boot script, the
  * real file guest and the login PATH the environment reads, where a tiny server stands in as `marksman`.
  */
 const base = await realpath(await mkdtemp(join(tmpdir(), 'ruimte-language-inside-')));
 const home = join(base, 'home');
 const insideHome = join(base, 'inside-home');
-const BOX: InsideLocation = { environment: 'test/box', instance: 'one' };
-const appPath = join(base, 'one', 'app');
+const PROJECT = 'project-1';
+const appPath = join(base, 'app');
+// Beside the folder, so nothing shows it on this machine: a worktree that exists only inside.
+const worktreePath = join(base, 'app.worktrees', 'fix');
 
 // Speaks just enough LSP: the handshake, documents, a hover that says where it runs and what it started with, and a clean exit.
 const SERVER = `
@@ -47,7 +48,7 @@ const handle = (message) => {
         documents.set(message.params.textDocument.uri, message.params.textDocument.text);
     } else if (message.method === 'textDocument/hover') {
         const uri = message.params.textDocument.uri;
-        send({ id: message.id, result: { contents: JSON.stringify({ cwd: process.cwd(), uri, text: documents.get(uri), instance: process.env.RUIMTE_TEST_INSTANCE, path: process.env.PATH, init, stubs: init && init.stubsPath ? fs.readFileSync(init.stubsPath + '/standard/basic.php', 'utf8') : null }) } });
+        send({ id: message.id, result: { contents: JSON.stringify({ cwd: process.cwd(), uri, text: documents.get(uri), inside: process.env.RUIMTE_TEST_INSIDE, path: process.env.PATH, init, stubs: init && init.stubsPath ? fs.readFileSync(init.stubsPath + '/standard/basic.php', 'utf8') : null }) } });
     } else if (message.method === 'shutdown') {
         send({ id: message.id, result: null });
     } else if (message.method === 'exit') {
@@ -70,7 +71,7 @@ process.stdin.on('data', (chunk) => {
 });
 `;
 
-/* What the provider says of the instance, which a test turns off and on. */
+/* What the provider says of the environment, which a test turns off and on. */
 let boxState: 'running' | 'stopped' = 'running';
 
 function provider(): EnvironmentProvider {
@@ -81,30 +82,29 @@ function provider(): EnvironmentProvider {
         description: '',
         joinsArguments: false,
         actions: [],
-        instances: () => Promise.resolve([{ id: BOX.instance, title: BOX.instance }]),
         network: () => Promise.resolve('host'),
         detect: () => Promise.resolve(false),
         status: () => Promise.resolve({ state: boxState }),
         control: () => Promise.resolve(),
-        exec: (target) => Promise.resolve(['env', `RUIMTE_TEST_INSTANCE=${target.instance ?? ''}`]),
-        mounts: () => Promise.resolve([])
+        exec: () => Promise.resolve(['env', 'RUIMTE_TEST_INSIDE=box']),
+        mounts: ({ folder }) => Promise.resolve([{ host: folder, inside: folder }])
     };
 }
 
-let store: ProjectStore | undefined;
 let environments: Environments | undefined;
 let host: LanguageHost | undefined;
 
 afterAll(async () => {
     await host?.close();
     environments?.dispose();
-    store?.closeAll();
     await rm(base, { recursive: true, force: true });
 });
 
-describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('a language server of a project inside an environment', () => {
+describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('a language server of a project linked to an environment', () => {
     test('runs inside through the exec prefix, found on the login PATH there, on the paths inside', async () => {
         await mkdir(appPath, { recursive: true });
+        await mkdir(worktreePath, { recursive: true });
+        await writeFile(join(worktreePath, 'README.md'), '# Fix\n');
         await writeFile(join(appPath, 'README.md'), '# App\n');
         // Where a CLI's own installer puts it, which the login PATH inside always has behind it.
         const bin = join(insideHome, '.local', 'bin');
@@ -131,56 +131,58 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('a l
         await writeFile(join(php, 'current.json'), JSON.stringify({ current: '1.0.0' }));
         await writeFile(join(appPath, 'index.php'), '<?php\n');
 
-        const projects = new ProjectStore(home, projectLinks(), projectOverlays(home), new FakeWatch());
-        store = projects;
-        const located = new Environments({
+        const linked = new Environments({
             connect: () => new Socket(),
-            folderOf: (projectId) => projects.index.folderOf(projectId),
+            folderOf: () => appPath,
             projectsHolding: () => [],
-            located: () =>
-                projects.locatedProjects().map(({ projectId, location, folder }) => ({
-                    projectId,
-                    location: { environment: location.environment, instance: location.instance },
-                    folder
-                })),
+            hasProjectsInside: () => false,
             machineEnv: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: insideHome, SHELL: '/bin/sh' },
             log: () => undefined
         });
-        environments = located;
-        located.attach({ environments: () => [provider()], onEnvironmentsChanged: () => () => undefined });
-        projects.useFiles(located.files);
-        const projectId = (await projects.openProject({ folder: appPath, location: { ...BOX, title: 'one' } })).summary.projectId;
-        expect(await located.status(projectId)).toMatchObject({ ready: true });
+        environments = linked;
+        linked.attach({ environments: () => [provider()], onEnvironmentsChanged: () => () => undefined });
+        expect(await linked.bind(PROJECT, 'test/box')).toMatchObject({ ready: true });
 
         const language = new LanguageHost({
             root: join(home, 'language-servers'),
-            folderOf: (id) => projects.index.folderOf(id),
+            folderOf: () => appPath,
             holders: () => ['client-1'],
             machineHome: { refuse: async () => undefined },
+            watch: { seams: new FakeWatch() },
             inside: environmentLanguage({
-                place: (start) => located.place(start),
-                processIn: (placement, id) => located.processIn(placement, id),
-                locationOf: (id) => projects.locationOf(id),
-                fsOf: (id) => projects.fsOf(id),
+                place: (start) => linked.place(start),
+                processIn: (placement, id) => linked.processIn(placement, id),
+                homeOf: (id) => {
+                    const link = linked.linkOf(id);
+
+                    return link === null ? null : { key: projectKey(id), ...link };
+                },
+                fsOf: (id) => readyFs(linked.work.now(id)),
+                settled: (id) => linked.work.of(id),
                 agentWorktrees: async () => null,
                 spawn: spawnLanguageProcess,
-                onReadyChange: (listener) => located.ready.onReadyChange(listener)
+                // The files follow the environment, once its file guest answers.
+                onChange: (listener) => {
+                    const stops = [linked.ready.onReadyChange(listener), linked.work.onMove(listener)];
+
+                    return () => stops.forEach((stop) => stop());
+                }
             })
         });
         host = language;
         await language.load();
         language.subscribe('client-1', () => undefined);
 
-        const statuses = await language.status(projectId);
+        const statuses = await language.status(PROJECT);
         expect(statuses.find((status) => status.server === 'markdown')).toMatchObject({ state: 'stopped' });
-        expect(statuses.find((status) => status.server === 'sql-native')?.message).toContain('sql-language-server is not installed in one');
+        expect(statuses.find((status) => status.server === 'sql-native')?.message).toContain('sql-language-server is not installed in Box');
 
-        const opened = await language.open('client-1', { projectId, path: 'README.md', languageId: 'markdown', text: '# App\n' });
+        const opened = await language.open('client-1', { projectId: PROJECT, path: 'README.md', languageId: 'markdown', text: '# App\n' });
         expect(opened.servers).toEqual(['markdown']);
 
         const answer = await eventually(
             'a hover from the server inside',
-            () => language.request({ projectId, path: 'README.md', method: 'textDocument/hover', params: { position: { line: 0, character: 2 } } }),
+            () => language.request({ projectId: PROJECT, path: 'README.md', method: 'textDocument/hover', params: { position: { line: 0, character: 2 } } }),
             (result) => result.result !== null
         );
         const said = JSON.parse((answer.result as { contents: string }).contents) as Record<string, string>;
@@ -188,14 +190,30 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('a l
         expect(said.cwd).toBe(appPath);
         expect(said.uri).toBe(pathToFileUri(join(appPath, 'README.md')));
         expect(said.text).toBe('# App\n');
-        expect(said.instance).toBe('one');
+        expect(said.inside).toBe('box');
         expect(said.path).toContain(bin);
 
+        // The same server serves a worktree this machine has no path for.
+        const notes = insideOnlyFrom(projectKey(PROJECT), [...worktreePath.split('/').filter(Boolean), 'README.md']);
+        expect((await language.open('client-1', { projectId: PROJECT, path: notes, languageId: 'markdown', text: '# Fix\n' })).servers).toEqual(['markdown']);
+        const fixed = await language.request({
+            projectId: PROJECT,
+            path: notes,
+            method: 'textDocument/hover',
+            params: { position: { line: 0, character: 2 } }
+        });
+        expect(JSON.parse((fixed.result as { contents: string }).contents)).toMatchObject({
+            cwd: appPath,
+            uri: pathToFileUri(join(worktreePath, 'README.md')),
+            text: '# Fix\n'
+        });
+        expect(await language.readProjectText(PROJECT, notes)).toBe('# Fix\n');
+
         // PHP inside reads the stubs of the machine, copied into the home there, so it fetches none itself.
-        await language.open('client-1', { projectId, path: 'index.php', languageId: 'php', text: '<?php\n' });
+        await language.open('client-1', { projectId: PROJECT, path: 'index.php', languageId: 'php', text: '<?php\n' });
         const phpAnswer = await eventually(
             'a hover from the PHP server inside',
-            () => language.request({ projectId, path: 'index.php', method: 'textDocument/hover', params: { position: { line: 0, character: 2 } } }),
+            () => language.request({ projectId: PROJECT, path: 'index.php', method: 'textDocument/hover', params: { position: { line: 0, character: 2 } } }),
             (result) => result.result !== null
         );
         const phpSaid = JSON.parse((phpAnswer.result as { contents: string }).contents) as { init: { stubsPath: string; storagePath: string }; stubs: string };
@@ -205,21 +223,21 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('a l
         expect(phpSaid.stubs).toBe('<?php function strlen(string $string): int {}\n');
         expect(await readFile(join(phpSaid.init.stubsPath, '.complete'), 'utf8')).toBe('');
 
-        // A file opened while the instance is down waits with the reason, and gets its server once the instance is back.
+        // A file opened while the environment is down waits with the reason, and gets its server once it is back.
         boxState = 'stopped';
-        await located.refresh(projectId);
-        await language.open('client-1', { projectId, path: 'a.css', languageId: 'css', text: 'a {}' });
-        const down = (await language.status(projectId)).find((status) => status.server === 'css');
+        await linked.refresh(PROJECT);
+        await language.open('client-1', { projectId: PROJECT, path: 'a.css', languageId: 'css', text: 'a {}' });
+        const down = (await language.status(PROJECT)).find((status) => status.server === 'css');
         expect(down).toMatchObject({ state: 'not-installed', unavailable: true });
-        expect(down?.message).toStartWith('one is not ready: ');
+        expect(down?.message).toStartWith('Box is not ready: ');
 
         boxState = 'running';
-        await located.refresh(projectId);
+        await linked.refresh(PROJECT);
         const cssAnswer = await eventually(
-            'a hover from the server of an instance that came back',
-            () => language.request({ projectId, path: 'a.css', method: 'textDocument/hover', params: { position: { line: 0, character: 0 } } }),
+            'a hover from the server of an environment that came back',
+            () => language.request({ projectId: PROJECT, path: 'a.css', method: 'textDocument/hover', params: { position: { line: 0, character: 0 } } }),
             (result) => result.result !== null
         );
-        expect((cssAnswer.result as { contents: string }).contents).toContain('"instance":"one"');
+        expect((cssAnswer.result as { contents: string }).contents).toContain('"inside":"box"');
     }, 30_000);
 });

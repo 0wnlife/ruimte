@@ -5,7 +5,6 @@ import { consoleFilesOf } from '@/database/console-file';
 import { endpointKey } from '@/state/keys';
 import { useProject } from '@/state/project';
 import { fireAndForget, readOnEveryOpen, TransportError } from '@/transport-api/transport';
-import { isOwnFsChange } from '@/transport/project-scope';
 import { useConnection } from '@/workspace/context';
 
 type ConsoleFiles = Record<string, string[]>;
@@ -61,11 +60,11 @@ export function useConsoleFiles(): ConsoleFiles {
             return;
         }
         return transport.on('fs.changed', (payload) => {
-            if (isOwnFsChange(endpointId, payload) && payload.paths.some((path) => path === watched || isPathBelow(watched, path))) {
+            if (payload.paths.some((path) => path === watched || isPathBelow(watched, path))) {
                 setReads((count) => count + 1);
             }
         });
-    }, [transport, endpointId, watched]);
+    }, [transport, watched]);
 
     return held !== null && held.key === key ? held.files : NONE;
 }

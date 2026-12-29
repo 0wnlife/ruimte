@@ -4,7 +4,7 @@ import { Button, ButtonGroup, EmptyState, Icon, IconButton, Input, Menu, PanelEm
 import { formatNumber } from '@adecore/ui/format';
 import type { FileTreeDropResult, FileTreeVisibleRow } from '@pierre/trees';
 import { ActionRefusal } from '@ruimte/actions';
-import { absoluteOf, relativeTo } from '@ruimte/contracts';
+import { absoluteOf, relativeTo, shownPath } from '@ruimte/contracts';
 import type { Worktree } from '@ruimte/contracts';
 import {
     ArrowLeft,
@@ -44,7 +44,6 @@ import { GitTreeMarks } from '@/files/GitTreeMarks';
 import { NewEntryRow } from '@/files/NewEntryRow';
 import { isQuickLookKey, useQuickLook } from '@/files/quick-look';
 import { basenameOf, dirnameOf } from '@/paths/file-path';
-import { projectPlatform } from '@/paths/project-platform';
 import { useCanvas } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useFiles } from '@/state/files';
@@ -52,7 +51,7 @@ import { filesRootOf, useFilesRoot } from '@/state/files-root';
 import { useGit } from '@/state/git';
 import { boundGroupsOf, gitTargets, type BoundGroup, type GitTarget } from '@/state/git-target';
 import { endpointKey } from '@/state/keys';
-import { useInsideProject, useProject } from '@/state/project';
+import { useProject } from '@/state/project';
 import { fileManagerName, useServer } from '@/state/server';
 import { useSettings } from '@/state/settings';
 import { useToasts } from '@/state/toasts';
@@ -89,9 +88,8 @@ import {
     sameEntries,
     type EntryCache
 } from '@/surface/panels/files-tree';
-import { revealFile } from '@/surface/reveal-file';
+import { canRevealFolder, revealFile } from '@/surface/reveal-file';
 import { RowKbd } from '@/surface/RowKbd';
-import { isOwnFsChange } from '@/transport/project-scope';
 import { FilesScene } from '@/ui/EmptyScenes';
 import { useTransport } from '@/workspace/context';
 import { nodeNames, nodesInWorktree, worktreeBase } from '@/worktree-rules/worktree-rows';
@@ -145,13 +143,7 @@ function isLinkDown(error: unknown): boolean {
 export function FilesPanel() {
     const { t } = useTranslation('panels');
     const folder = useProject((s) => s.current?.folder ?? null);
-    // A project inside an environment names its files by POSIX paths, whatever the machine runs.
-    const machinePlatform = useServer((s) => s.platform);
-    const inside = useInsideProject();
-    const platform = projectPlatform(
-        useProject((s) => s.current?.location),
-        machinePlatform
-    );
+    const platform = useServer((s) => s.platform);
     const showHidden = useSettings((s) => s.filesShowHidden);
     const endpointId = useEndpointId();
     const tabLimit = useSettings((s) => s.filesTabLimit);
@@ -228,8 +220,7 @@ export function FilesPanel() {
     const answeredReveal = useRef(0);
     const { byDir: cache, failed } = listedOf(listed, root);
     const reveal = useFiles((s) => s.reveal);
-    // Quick Look sees the machine's disk, so a file of a project inside an environment shows as the copy the machine makes.
-    const quickLook = useQuickLook(endpointId, folder, inside ? transport : null);
+    const quickLook = useQuickLook(endpointId, folder, transport);
 
     const { model } = useFileTree({
         paths: [],
@@ -370,16 +361,13 @@ export function FilesPanel() {
             return;
         }
         return transport.on('fs.changed', (payload) => {
-            if (!isOwnFsChange(endpointId, payload)) {
-                return;
-            }
             for (const path of payload.paths) {
                 if (cacheRef.current.has(path)) {
                     void load(path);
                 }
             }
         });
-    }, [transport, endpointId, root, load]);
+    }, [transport, root, load]);
 
     useEffect(() => {
         if (!root) {
@@ -948,7 +936,7 @@ export function FilesPanel() {
                 </PanelHeaderActions>
             </PanelHeaderSlot>
             {worktree !== null && (
-                <WorktreeBar label={several ? folderRepo : t('git.worktree.label')} names={insideNames} tooltip={worktree.path}>
+                <WorktreeBar label={several ? folderRepo : t('git.worktree.label')} names={insideNames} tooltip={shownPath(worktree.path)}>
                     <Button size="xs" onClick={leaveWorktree}>
                         <Icon icon={ArrowLeft} size={12} />
                         {t('files.root.project')}
@@ -1086,12 +1074,10 @@ export function FilesPanel() {
                                             <ContextMenu.Separator />
                                             {isDirectoryPath(menuPath) ? (
                                                 <>
-                                                    {/* A folder inside an environment has no copy that stands for it in the machine's file manager, and this panel is where it is shown. */}
-                                                    {!inside && (
+                                                    {canRevealFolder(root) && (
                                                         <>
                                                             <ContextMenu.Item onClick={onMenuPath((absolute) => revealFile(transport, absolute))}>
-                                                                <Icon icon={CornerUpRight} size={14} />{' '}
-                                                                {t('file.revealIn', { app: fileManagerName(machinePlatform) })}
+                                                                <Icon icon={CornerUpRight} size={14} /> {t('file.revealIn', { app: fileManagerName(platform) })}
                                                             </ContextMenu.Item>
                                                             <ContextMenu.Separator />
                                                         </>

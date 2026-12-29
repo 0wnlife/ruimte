@@ -1,35 +1,15 @@
 import { realpathSync } from 'node:fs';
-import { posix, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import type { AgentLineageStore } from '@adecore/agents/coordination';
 import type { ChatProvider } from '@adecore/agents/providers';
 import { isWithin } from '@adecore/utils/path';
-import { isInside } from '../disk/paths.ts';
-import { locationKey, type InsideLocation } from '../environments/location.ts';
 import { openerOf } from '../opener.ts';
-
-/*
- * Where a folder lies: on the machine, or inside an instance of an environment under that instance's key (the
- * `storedPlace` of its file guest, `locationKey`). A path inside can equal a folder here, so a record of a folder
- * always names its place, and a folder of one place never answers for the same path in another.
- */
-export function placeOfLocation(location: InsideLocation | null): string | null {
-    return location === null ? null : locationKey(location);
-}
-
-/* A folder made from another machine's work, and the place it lies in. */
-export interface PlacedFolder {
-    // Null for the machine.
-    place: string | null;
-    path: string;
-}
 
 interface UntrustedFoldersDeps {
     lineage: Pick<AgentLineageStore, 'peerOf' | 'startedBy' | 'forkedFrom'>;
-    folders(): readonly PlacedFolder[];
+    folders(): readonly string[];
     /* Where a chat or a terminal started, for the node that is one; null for none. */
     cwdOf(nodeId: string): string | null;
-    /* The place the node's cwd lies in: inside the instance its project lives in, else the machine. Absent on a machine with no environments. */
-    placeOf?(nodeId: string): string | null;
 }
 
 function realOrSelf(path: string): string {
@@ -69,21 +49,13 @@ export class UntrustedFolders {
         return false;
     }
 
-    /*
-     * Whether `path` lies in a folder made from another machine's work, in the same place. On the machine the folders are
-     * compared by their real paths; inside a path is POSIX and compared as it is, since a cwd there was resolved through
-     * the instance's guest before anything started in it.
-     */
-    inFolder(path: string, place: string | null): boolean {
-        const folders = this.deps.folders().filter((folder) => folder.place === place);
+    inFolder(path: string): boolean {
+        const folders = this.deps.folders();
         if (folders.length === 0) {
             return false;
         }
-        if (place !== null) {
-            return folders.some((folder) => isInside(posix, folder.path, path));
-        }
         const real = realOrSelf(path);
-        return folders.some((folder) => isWithin(realOrSelf(folder.path), real));
+        return folders.some((folder) => isWithin(realOrSelf(folder), real));
     }
 
     /* The question every start and every turn asks of a node. */
@@ -92,7 +64,7 @@ export class UntrustedFolders {
             return true;
         }
         const cwd = this.deps.cwdOf(nodeId);
-        return cwd !== null && this.inFolder(cwd, this.deps.placeOf?.(nodeId) ?? null);
+        return cwd !== null && this.inFolder(cwd);
     }
 }
 

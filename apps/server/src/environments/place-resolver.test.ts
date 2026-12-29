@@ -5,10 +5,10 @@ import { join } from 'node:path';
 import { projectKey } from '../disk/place-key.ts';
 import { EnvironmentBindings } from './bindings.ts';
 import type { Mount } from './boot.ts';
+import { PathMap } from './path-map.ts';
 import { PlaceResolver, type KnownPlaces } from './place-resolver.ts';
 import type { PlaceLookup, Placement } from './placement.ts';
 import type { StartOwner } from './start-owner.ts';
-import { EnvironmentUnits, type LocatedProject } from './units.ts';
 
 const P1: StartOwner = { kind: 'project', projectId: 'p1' };
 
@@ -28,25 +28,16 @@ afterEach(async () => {
     await rm(root, { recursive: true, force: true });
 });
 
-/* A resolver over these bindings and projects inside, with nothing made ready. */
-function resolver(bindings: EnvironmentBindings, located: LocatedProject[] = [], known: Partial<KnownPlaces> = {}): PlaceResolver {
-    return new PlaceResolver(bindings, new EnvironmentUnits(bindings, () => located), {
-        prepared: () => undefined,
-        failure: () => undefined,
-        title: () => '',
-        livesAt: () => ({ missing: '' }),
-        ...known
-    });
-}
-
 /* A resolver whose p1 runs in Docker, ready with these mounts. */
 function bound(mounts: Mount[] = [{ host: project, inside: '/app' }], known: Partial<KnownPlaces> = {}): PlaceResolver {
     const bindings = new EnvironmentBindings(undefined);
     bindings.set('p1', 'docker/container');
 
-    return resolver(bindings, [], {
-        prepared: (key) => (key === projectKey('p1') ? ({ mounts } as unknown as Placement) : undefined),
+    return new PlaceResolver(bindings, {
+        prepared: (projectId) => (projectId === 'p1' ? ({ paths: new PathMap(projectKey('p1'), mounts) } as unknown as Placement) : undefined),
+        failure: () => undefined,
         title: () => 'Docker',
+        projectsInside: () => false,
         ...known
     });
 }
@@ -112,7 +103,12 @@ test('another project runs on the machine, also in a folder of the bound one', (
 });
 
 test('a start of no project runs on the machine, and one whose project is not known only where nothing may run inside', () => {
-    const nothingBound = resolver(new EnvironmentBindings(undefined));
+    const nothingBound = new PlaceResolver(new EnvironmentBindings(undefined), {
+        prepared: () => undefined,
+        failure: () => undefined,
+        title: () => '',
+        projectsInside: () => false
+    });
 
     expect(bound().placeNow({ owner: { kind: 'none' }, cwd: project })).toEqual({ kind: 'machine' });
     expect(nothingBound.placeNow({ owner: { kind: 'unknown' }, cwd: project })).toEqual({ kind: 'machine' });
@@ -120,9 +116,12 @@ test('a start of no project runs on the machine, and one whose project is not kn
 });
 
 test('one whose project is not known is blocked too while a project lives inside an environment', () => {
-    const places = resolver(new EnvironmentBindings(undefined), [
-        { projectId: 'in1', location: { environment: 'docker/container', instance: 'box' }, folder: '/workspaces/app' }
-    ]);
+    const places = new PlaceResolver(new EnvironmentBindings(undefined), {
+        prepared: () => undefined,
+        failure: () => undefined,
+        title: () => '',
+        projectsInside: () => true
+    });
 
     expect(places.placeNow({ owner: { kind: 'unknown' }, cwd: project }).kind).toBe('blocked');
 });
@@ -131,7 +130,7 @@ test('a bindings file that will not read blocks every project, and is never writ
     const path = join(root, 'environments.json');
     await writeFile(path, '{ "p1": ');
     const bindings = new EnvironmentBindings(path);
-    const places = resolver(bindings);
+    const places = new PlaceResolver(bindings, { prepared: () => undefined, failure: () => undefined, title: () => '', projectsInside: () => false });
 
     for (const owner of [P1, { kind: 'project', projectId: 'p2' }, { kind: 'unknown' }] satisfies StartOwner[]) {
         expect(places.placeNow({ owner, cwd: project })).toMatchObject({ kind: 'blocked', reason: expect.stringContaining(path) });

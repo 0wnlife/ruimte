@@ -1,4 +1,5 @@
 import { Button, Dialog, ScrollArea } from '@adecore/ui';
+import { shownPath } from '@ruimte/contracts';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DraftBar } from '@/files/DraftBar';
@@ -27,7 +28,7 @@ export function UnsavedCloseDialog() {
                 <ScrollArea className="my-4 max-h-80" viewportClassName="flex flex-col gap-3">
                     {pending?.paths.map((path) => (
                         <div key={path} className="overflow-hidden rounded-md border border-border">
-                            <p className="px-3 py-2 text-xs break-all text-text">{path}</p>
+                            <p className="px-3 py-2 text-xs break-all text-text">{shownPath(path)}</p>
                             <DraftBar endpointId={pending.endpointId} path={path} onReviewed={close} />
                         </div>
                     ))}

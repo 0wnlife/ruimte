@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { projectKey } from '../disk/place-key.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
-import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { HOME_SCRIPT, InsideStubs, RUNTIME_SCRIPT, STAGE_SCRIPT } from './inside-stubs.ts';
 import { fakeStubScripts } from './test-fakes.ts';
@@ -23,7 +23,7 @@ beforeEach(async () => {
 
 function rig(fail?: string): FakeProjectFs {
     const fs: FakeProjectFs = new FakeProjectFs({
-        place: placeInside({ environment: 'ext/box', instance: 'c1' }),
+        place: { kind: 'environment', id: projectKey('p1'), life: 1 },
         spawn: fakeStubScripts(() => fs, HOME, fail)
     });
     return fs.seed({ [`${FOLDER}/composer.json`]: '{}' });

@@ -4,6 +4,7 @@ import { orAbsent } from '../disk/fs-error.ts';
 import { readAll } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
 import { currentGit, gitPaths } from './executor.ts';
+import { gitPrinted } from './repo-files.ts';
 import { GitError, git, runGit } from './run.ts';
 
 /* The hooks a merge would run and a digest of what they are, which a confirm reads again to see that nothing changed. */
@@ -119,7 +120,7 @@ async function hooksFolderOf(cwd: string): Promise<string> {
         throw new GitError('git-failed', `Ruimte could not read where the hooks of ${cwd} are, so nothing was merged.`);
     }
 
-    return gitPaths().resolve(cwd, folder);
+    return gitPrinted(cwd, folder);
 }
 
 interface Found {

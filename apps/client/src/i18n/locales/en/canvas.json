@@ -105,7 +105,6 @@
         "sizeAndPosition": "Size and position",
         "clearAsking": "Clear…",
         "openIn": "Reveal in {{app}}",
-        "showInFiles": "Show in Files",
         "showWorkflow": "Show workflow"
     },
     "kinds": {

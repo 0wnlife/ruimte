@@ -1,8 +1,10 @@
+import { lstat } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import type { GitDiffResult, GitRepo, UncopiedFile, Worktree, WorktreeMergePayload, WorktreeMergeResult, WorktreeSet } from '@ruimte/contracts';
 import { orUnseen } from '../disk/fs-error.ts';
-import { storedPlace } from '../disk/fs-place.ts';
+import { readInsideOnly } from '../disk/inside-path.ts';
 import { diffCheckout } from './diff.ts';
-import { currentGit, gitInside, gitPaths, gitWithin, realOfGit } from './executor.ts';
+import { currentGit, gitInside, gitOnMachine, gitPaths, gitReaches, gitSharesDisk, gitWithin, realOfGit } from './executor.ts';
 import type { MergeProposalAnswer, MergeProposalAsk, MergeProposals } from './merge-proposals.ts';
 import { GitError, whenGitFails } from './run.ts';
 import { mergeBaseWith } from './status.ts';
@@ -29,7 +31,7 @@ interface WantedWorktree {
 
 /* The repositories of a project folder, as far as a node that starts in it goes. */
 export interface CheckoutHost {
-    /* The made worktrees of every repository of the folder; empty when it holds none. */
+    /* The made worktrees of every repository of the folder; empty when it holds none, and refused where git may not start here. */
     paths(folder: string): Promise<string[]>;
     /* The local branches of the repository the folder is in; null when it is in none. */
     branches(folder: string): Promise<string[] | null>;
@@ -62,9 +64,6 @@ export type AgentMerge = Omit<WorktreeMergePayload, 'actionId' | 'stopAgent' | '
 /* A worktree of one of a project's repositories: `repo` is the label the git panel shows, `main` its main checkout. */
 export type RepoWorktree = Worktree & { repo: string; main: string };
 
-/* Runs work with git in the place of a project as that is by then, for what a person's answer starts long after the call. */
-export type InPlace = <T>(work: () => Promise<T>) => Promise<T>;
-
 export interface WorktreeHost {
     /* The worktrees of every repository of a project folder, with how the tests in each went; refused with `not-a-repo` when it holds none. */
     list(folder: string): Promise<RepoWorktree[]>;
@@ -82,7 +81,7 @@ export interface WorktreeHost {
      */
     merge(payload: AgentMerge): Promise<WorktreeMergeResult>;
     /* Holds a merge whose hooks the agent may not run on its own for a person's answer on a card in its chat. */
-    propose(chatId: string, payload: AgentMerge, hooks: PlannedHooks, inPlace: InPlace): Promise<MergeProposalAnswer>;
+    propose(chatId: string, payload: AgentMerge, hooks: PlannedHooks): Promise<MergeProposalAnswer>;
 }
 
 const AGENT_LIMITS = { cleanTarget: true, abortOnConflict: true } as const;
@@ -102,7 +101,7 @@ export function worktreeHost(
         });
     const hooksOf = (payload: AgentMerge): Promise<PlannedHooks> => merge.hooks({ ...payload, commitFirst: true }, AGENT_LIMITS);
     const asked = async ({ repo, path }: AgentMerge): Promise<MergeProposalAsk['worktree']> => {
-        const [worktree] = await tests.describeAll(await worktrees.list(repo, { inspect: true, paths: [path] }), storedPlace(currentGit().fs.place));
+        const [worktree] = await tests.describeAll(await worktrees.list(repo, { inspect: true, paths: [path] }));
         const base = worktree?.from?.branch ?? worktree?.from?.commit;
 
         return {
@@ -114,13 +113,13 @@ export function worktreeHost(
     };
 
     return {
-        list: async (folder) => await tests.describeAll(await everyWorktree(worktrees, folder), storedPlace(currentGit().fs.place)),
+        list: async (folder) => await tests.describeAll(await everyWorktree(worktrees, folder)),
         diff: async (path, base) => diffCheckout(path, await mergeBaseWith(path, base)),
         hooks: hooksOf,
         predict: (payload) => merge.predict(payload, AGENT_LIMITS),
         setOf: (path) => sets.holding(path),
         merge: (payload) => run(payload),
-        propose: async (chatId, payload, hooks, inPlace) =>
+        propose: async (chatId, payload, hooks) =>
             proposals.ask({
                 chatId,
                 path: payload.path,
@@ -131,9 +130,9 @@ export function worktreeHost(
                 hooks: hooks.hooks,
                 digest: hooks.digest,
                 worktree: await asked(payload),
-                readWorktree: () => inPlace(() => asked(payload)),
-                reread: async () => (await inPlace(() => hooksOf(payload))).digest,
-                run: (digest) => inPlace(() => run(payload, digest))
+                readWorktree: () => asked(payload),
+                reread: async () => (await hooksOf(payload)).digest,
+                run: (digest) => run(payload, digest)
             })
     };
 }
@@ -200,24 +199,51 @@ async function insideWorktreeRoot(worktrees: Worktrees, folder: string): Promise
 }
 
 /*
+ * Where a worktree really is, or null in a folder the environment does not show, which is no reason to hide the others.
+ * A folder of the machine shown inside is read there and here, and a program inside may have put a link in its place that
+ * leads elsewhere here: only one that leads to the same folder on both sides counts.
+ */
+async function seenAt(path: string): Promise<string | null> {
+    const real = await orUnseen(currentGit().fs.realpath(path));
+
+    return real === null || gitOnMachine() || !gitSharesDisk(real) || (await isPlainHere(real)) ? real : null;
+}
+
+/* Whether a path is there on the machine with no link in the part of it a program inside can write, which ends where the environment shows no more. */
+async function isPlainHere(path: string): Promise<boolean> {
+    for (let current = path; ; current = dirname(current)) {
+        const parent = dirname(current);
+
+        if (parent === current || !gitReaches(parent)) {
+            return true;
+        }
+
+        const found = await lstat(current).catch(() => null);
+
+        if (found === null || found.isSymbolicLink()) {
+            return false;
+        }
+    }
+}
+
+/*
  * The worktrees git lists that sit under the machine's worktree folder or that the daemon made, the rule a
  * save follows (`fs/write.ts`). Git takes a worktree's path from `.git/worktrees/<id>/gitdir`, a plain file in
- * the project, so a path only git names could point anywhere.
+ * the project, so a path only git names could point anywhere on the machine. One that exists only inside an environment
+ * leads nowhere here, and a person may have made worktrees anywhere there.
  */
 async function madeWorktreePaths(worktrees: Worktrees, folder: string): Promise<string[]> {
     const [{ listed, made: registered }, root] = await Promise.all([
         worktrees.listedAndMade(folder),
         // Inside an environment the worktrees of a repository have a folder of their own there.
-        gitInside() ? insideWorktreeRoot(worktrees, folder) : realOfGit(worktrees.root)
+        gitInside() ? insideWorktreeRoot(worktrees, folder) : seenAt(worktrees.root)
     ]);
-    // A worktree in a folder the environment does not show is no reason to hide the others.
-    const seen = (path: string): Promise<string | null> => orUnseen(currentGit().fs.realpath(path));
-    const made = new Set(await Promise.all(registered.map(seen)));
+    const made = new Set(await Promise.all(registered.map(seenAt)));
     const kept = await Promise.all(
         listed.map(async (path) => {
-            const real = await seen(path);
+            const real = await seenAt(path);
 
-            return real !== null && ((root !== null && gitWithin(root, real)) || made.has(real)) ? path : null;
+            return real !== null && ((root !== null && gitWithin(root, real)) || made.has(real) || readInsideOnly(real) !== null) ? path : null;
         })
     );
 

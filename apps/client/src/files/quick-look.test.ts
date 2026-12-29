@@ -122,18 +122,18 @@ describe('quick look over copies', () => {
         const waiting: Array<() => void> = [];
         const copying = copyingShell(shell, (path) => new Promise((resolve) => waiting.push(() => resolve(`/tmp/copy${path}`))));
 
-        const first = copying.previewFile('/workspaces/atlas/a.png');
-        const second = copying.previewFile('/workspaces/atlas/b.png');
+        const first = copying.previewFile('/inside/a.png');
+        const second = copying.previewFile('/inside/b.png');
         waiting[1]!();
         expect(await second).toBe(true);
         waiting[0]!();
         expect(await first).toBe(false);
-        expect(shell.calls).toEqual(['show /tmp/copy/workspaces/atlas/b.png']);
+        expect(shell.calls).toEqual(['show /tmp/copy/inside/b.png']);
 
-        const late = copying.previewFile('/workspaces/atlas/c.png');
+        const late = copying.previewFile('/inside/c.png');
         copying.closeFilePreview();
         waiting[2]!();
         expect(await late).toBe(false);
-        expect(shell.calls).toEqual(['show /tmp/copy/workspaces/atlas/b.png', 'close']);
+        expect(shell.calls).toEqual(['show /tmp/copy/inside/b.png', 'close']);
     });
 });

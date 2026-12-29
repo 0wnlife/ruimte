@@ -1,18 +1,26 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ProjectFsError } from '../disk/fs-error.ts';
+import { insideOnlyFrom } from '../disk/inside-path.ts';
 import { projectKey } from '../disk/place-key.ts';
+import type { Mount } from '../environments/boot.ts';
+import { MountedFs } from '../environments/mounted-fs.ts';
+import { PathMap } from '../environments/path-map.ts';
 import { FakeProjectFs, type FakeSpawn } from '../testing/fake-project-fs.ts';
 import { answer, gitArgs, scriptedGit } from '../testing/scripted-git.ts';
+import { folderKey } from './checkpoints.ts';
 import { readConflict } from './conflict.ts';
-import { gitExecutorOn, onGit } from './executor.ts';
+import { gitExecutorOn, onGit, onMachine } from './executor.ts';
+import { findCommits } from './find-commits.ts';
 import { readMergeHooks } from './merge-hooks.ts';
 import { listRepos } from './repos.ts';
+import { checkoutHost } from './worktree-host.ts';
 import type { WorktreeAgents } from './worktree-merge.ts';
-import { insideWorktreeFolder } from './worktree-root.ts';
 import { WorktreeSetRegister } from './worktree-set-register.ts';
-import { Worktrees } from './worktrees.ts';
+import { WorktreeSets } from './worktree-sets.ts';
+import { Worktrees, type WorktreesInside } from './worktrees.ts';
 
 const NO_WORKTREE_AGENTS: WorktreeAgents = { in: () => [], stop: async () => undefined };
 
@@ -29,6 +37,159 @@ beforeEach(async () => {
 
 afterEach(async () => {
     await rm(home, { recursive: true, force: true });
+});
+
+describe.skipIf(process.platform === 'win32')('worktrees of a folder of the machine whose git runs inside', () => {
+    const git = scriptedGit({
+        'worktree list --porcelain': answer(
+            'worktree /w/app\nHEAD abc\nbranch refs/heads/main\n\nworktree /w/app/.worktrees/feature\nHEAD abc\nbranch refs/heads/feature\n\n'
+        ),
+        'rev-parse --show-toplevel': answer('/w/app\n'),
+        'rev-parse --verify --quiet --end-of-options refs/heads/new': answer('', 1),
+        'for-each-ref --format=%(refname:lstrip=2) refs/heads': answer('main\n'),
+        'rev-parse --abbrev-ref HEAD': answer('main\n'),
+        'rev-parse HEAD': answer('abc\n'),
+        'config --get checkout.workers': answer('1\n'),
+        'worktree add': answer()
+    });
+    const shown = (mounts: Mount[], spawn = git, files: Record<string, string> = {}) => {
+        const inside = environment(spawn).seed({ '/w/app/README.md': 'hi', '/w/app/.worktrees/feature/a.ts': 'a', ...files });
+
+        return { inside, executor: gitExecutorOn(new MountedFs(inside, { life: 1, paths: new PathMap(projectKey('one'), mounts), title: 'Dev container' })) };
+    };
+    const added = ({ ran }: FakeProjectFs): string | undefined =>
+        ran
+            .map(({ argv }) => gitArgs(argv))
+            .find((args) => args[0] === 'worktree' && args[1] === 'add')
+            ?.at(-2);
+
+    test("go in the machine's worktree folder when the environment shows it", async () => {
+        const app = join(home, 'app');
+        const { inside, executor } = shown([
+            { host: app, inside: '/w/app' },
+            { host: join(home, 'worktrees'), inside: '/trees' }
+        ]);
+        const made = await onGit(executor, () => new Worktrees(home, NO_WORKTREE_AGENTS).add(app, 'new'));
+
+        expect(made.worktree.path).toBe(join(home, 'worktrees', folderKey(app), 'new'));
+        expect(added(inside)).toBe(`/trees/${folderKey(app)}/new`);
+    });
+
+    /* Where the worktrees of the project `one` go in an environment that shows only its folder. */
+    const beside = (app: string): WorktreesInside => ({
+        rootsOf: (project) => (project === projectKey('one') ? [{ repository: app, root: insideOnlyFrom(project, ['w', 'app.worktrees']) }] : []),
+        listed: async () => undefined
+    });
+    const worktreesOf = (inside: WorktreesInside): Worktrees => {
+        const worktrees = new Worktrees(home, NO_WORKTREE_AGENTS);
+
+        worktrees.provideInside(inside);
+
+        return worktrees;
+    };
+
+    test('go beside the folder there when it does not, and never in the folder or on the machine', async () => {
+        const app = join(home, 'app');
+        const { inside, executor } = shown([{ host: app, inside: '/w/app' }]);
+        const made = await onGit(executor, () => worktreesOf(beside(app)).add(app, 'new'));
+
+        expect(made.worktree.path).toBe(insideOnlyFrom(projectKey('one'), ['w', 'app.worktrees', 'new']));
+        expect(added(inside)).toBe('/w/app.worktrees/new');
+        expect(inside.exists('/w/app.worktrees')).toBe(true);
+        expect(await readdir(home)).toEqual(['worktrees']);
+    });
+
+    test('of a repository in the folder get a folder of their own there', async () => {
+        const app = join(home, 'app');
+        const { executor } = shown([{ host: app, inside: '/w/app' }]);
+        const worktrees = worktreesOf(beside(app));
+        const api = join(app, 'packages', 'api');
+
+        expect(await onGit(executor, () => worktrees.roomFor(api))).toBe(insideOnlyFrom(projectKey('one'), ['w', 'app.worktrees', folderKey(api)]));
+    });
+
+    test('never go in the repository a project is a part of', async () => {
+        const app = join(home, 'app');
+        const packages = join(app, 'packages');
+        const { executor } = shown([{ host: app, inside: '/w/app' }]);
+        const worktrees = worktreesOf({
+            ...beside(app),
+            rootsOf: (project) => [{ repository: packages, root: join(app, 'packages.worktrees') }, ...beside(app).rootsOf(project)]
+        });
+
+        expect(await onGit(executor, () => worktrees.roomFor(packages))).toBe(insideOnlyFrom(projectKey('one'), ['w', 'app.worktrees', folderKey(packages)]));
+    });
+
+    test('are refused while nobody knows where they go inside, and none is made on the machine', async () => {
+        const app = join(home, 'app');
+        const { inside, executor } = shown([{ host: app, inside: '/w/app' }]);
+
+        await expect(onGit(executor, () => new Worktrees(home, NO_WORKTREE_AGENTS).add(app, 'new'))).rejects.toThrow('no folder inside the environment');
+        expect(added(inside)).toBeUndefined();
+    });
+
+    test('count wherever a person made them there, once git lists them', async () => {
+        const app = join(home, 'app');
+        const listed = scriptedGit({
+            'worktree list --porcelain': answer(
+                'worktree /w/app\nHEAD abc\nbranch refs/heads/main\n\nworktree /w/worktree/a/b/fix\nHEAD abc\nbranch refs/heads/fix\n\n'
+            ),
+            'rev-parse --show-toplevel': answer('/w/app\n')
+        });
+        const { executor } = shown([{ host: app, inside: '/w/app' }], listed, { '/w/worktree/a/b/fix/a.ts': 'a' });
+        const heard: string[] = [];
+        const worktrees = worktreesOf({ ...beside(app), listed: async (_project, repository, paths) => void heard.push(repository, ...paths) });
+        const host = checkoutHost(worktrees, new WorktreeSets(worktrees, NO_WORKTREE_AGENTS));
+        const fix = insideOnlyFrom(projectKey('one'), ['w', 'worktree', 'a', 'b', 'fix']);
+
+        expect(await onGit(executor, () => host.paths(app))).toEqual([fix]);
+        // The repository first, then what git lists of it, the main checkout included.
+        expect(heard.slice(0, 3)).toEqual([app, app, fix]);
+        expect(await onGit(executor, () => worktrees.list(app))).toMatchObject([{ path: fix, branch: 'fix' }]);
+    });
+
+    test('of two projects with one path inside stay apart', async () => {
+        const worktrees = worktreesOf({ rootsOf: () => [], listed: async () => undefined });
+        const listed = (id: string, branch: string) => {
+            const git = scriptedGit({
+                'worktree list --porcelain': answer(
+                    `worktree /w/app\nHEAD abc\nbranch refs/heads/main\n\nworktree /w/app.worktrees/fix\nHEAD abc\nbranch refs/heads/${branch}\n\n`
+                ),
+                'rev-parse --show-toplevel': answer('/w/app\n')
+            });
+            const inside = new FakeProjectFs({ place: { kind: 'environment', id: projectKey(id), life: 1 }, spawn: git }).seed({
+                '/w/app/README.md': 'hi',
+                '/w/app.worktrees/fix/a.ts': 'a'
+            });
+            const paths = new PathMap(projectKey(id), [{ host: join(home, id), inside: '/w/app' }]);
+
+            return onGit(gitExecutorOn(new MountedFs(inside, { life: 1, paths, title: 'Dev container' })), () => worktrees.list(join(home, id)));
+        };
+        const fixOf = (id: string): string => insideOnlyFrom(projectKey(id), ['w', 'app.worktrees', 'fix']);
+
+        expect(await listed('one', 'fix-one')).toMatchObject([{ path: fixOf('one'), branch: 'fix-one' }]);
+        expect(await listed('two', 'fix-two')).toMatchObject([{ path: fixOf('two'), branch: 'fix-two' }]);
+        expect(fixOf('one')).not.toBe(fixOf('two'));
+    });
+
+    test('count only while they are the same folder on both sides, not a link that leads elsewhere on the machine', async () => {
+        const app = join(home, 'app');
+        const feature = join(app, '.worktrees', 'feature');
+        const { executor } = shown([{ host: app, inside: '/w/app' }]);
+        const worktrees = new Worktrees(home, NO_WORKTREE_AGENTS);
+        const host = checkoutHost(worktrees, new WorktreeSets(worktrees, NO_WORKTREE_AGENTS));
+
+        await mkdir(feature, { recursive: true });
+        await onMachine(() =>
+            worktrees.registerOf(app).put(feature, { branch: 'feature', from: { commit: 'abc' }, madeBy: 'client', branchMade: true, madeAt: 1 })
+        );
+        expect(await onGit(executor, () => host.paths(app))).toEqual([feature]);
+
+        await mkdir(join(home, 'secrets'));
+        await rm(feature, { recursive: true });
+        await symlink(join(home, 'secrets'), feature);
+        expect(await onGit(executor, () => host.paths(app))).toEqual([]);
+    });
 });
 
 describe('worktrees inside an environment', () => {
@@ -93,11 +254,6 @@ describe('worktrees inside an environment', () => {
         expect(fs.ran.map(({ argv }) => gitArgs(argv).slice(0, 2).join(' '))).not.toContain('worktree remove');
         expect(fs.ran.map(({ argv }) => gitArgs(argv).slice(0, 2).join(' '))).not.toContain('worktree prune');
     });
-
-    test('follow a root a person chose for the environment', () => {
-        expect(insideWorktreeFolder('/work/app')).toBe('/work/worktree/app');
-        expect(insideWorktreeFolder('/work/app', '/trees')).toMatch(/^\/trees\/app-[0-9a-f]{8}$/);
-    });
 });
 
 test('a worktree set inside an environment is known in its next life, and never on the machine or in another one', async () => {
@@ -133,6 +289,14 @@ describe('the repositories of a folder inside an environment', () => {
 
         await expect(onGit(gitExecutorOn(fs), () => listRepos('/work'))).rejects.toMatchObject({ code: 'ended' });
     });
+});
+
+test('commits are not reported as missing when the environment is gone', async () => {
+    const fs = environment(() => {
+        throw new ProjectFsError('ended', 'the environment stopped');
+    }).seed({ '/work/app/a': '' });
+
+    await expect(onGit(gitExecutorOn(fs), () => findCommits('/work/app', undefined, ['abc1234']))).rejects.toMatchObject({ code: 'ended' });
 });
 
 describe('what a person decides on inside an environment', () => {

@@ -45,7 +45,6 @@ function contextRead(reads: string[] = []): (of: { nodeIds?: string[]; viewId?: 
     const deps = {
         viewsOf: () => [canvas('plan', 'a1', 'a2'), canvas('notes', 'b1'), agentsCanvas()],
         folderOf: () => '/work',
-        machineFolderOf: () => '/work',
         readSource: async (source: { id: string; text?: string }) => {
             reads.push(source.id);
 
@@ -115,7 +114,11 @@ describe('extension.agentStream', () => {
         const dispatcher = new Dispatcher();
         const { promise: looked, resolve: lookUp } = Promise.withResolvers<unknown>();
         const provider = { kind: 'claude', name: 'Probe', command: ['ruimte-no-such-cli'], oneShotArgs: (prompt: string) => [prompt] };
-        const deps = { providers: { oneShotProvider: () => looked }, machineFolderOf: () => null } as unknown as ExtensionHandlerDeps;
+        const deps = {
+            providers: { oneShotProvider: () => looked },
+            folderOf: () => null,
+            cwdFor: async (folder: string) => folder
+        } as unknown as ExtensionHandlerDeps;
 
         extensionsArea({ host: {} as ExtensionHost, ...deps, readChat: async () => '', chatDocument: async () => null }).handlers?.(dispatcher);
 

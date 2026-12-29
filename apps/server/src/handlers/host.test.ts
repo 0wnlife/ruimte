@@ -17,6 +17,8 @@ let provider: FakeHostProvider;
 let remotes: Record<string, string>;
 let branches: Record<string, string>;
 let now: number;
+/* The folders whose host CLI runs inside an environment. */
+let inside: Set<string>;
 let dispatcher: Dispatcher;
 
 async function ask(type: string, payload: unknown): Promise<{ ok: boolean; result?: any; error?: { code: string } }> {
@@ -36,6 +38,7 @@ beforeEach(() => {
     remotes = { [FOLDER]: 'https://fake.test/owner/app', [TREE]: 'https://fake.test/owner/app', '/work/other': 'https://elsewhere.test/other' };
     branches = { [FOLDER]: 'main', [TREE]: 'lexer', '/work/other': 'lexer' };
     now = 0;
+    inside = new Set();
     const registry = new HostRegistry({
         providers: [provider],
         repos: async () => [{ path: FOLDER, label: 'app', kind: 'root' }],
@@ -45,7 +48,11 @@ beforeEach(() => {
     });
     dispatcher = new Dispatcher();
     hostArea({
-        changes: new ShownChanges(registry, () => now),
+        changes: new ShownChanges(
+            registry,
+            () => now,
+            async (path) => ({ key: inside.has(path) ? 'box' : 'machine', inside: inside.has(path) })
+        ),
         machineHome: {
             refuse: async (path) => {
                 if (path.startsWith(SECRET)) {
@@ -107,6 +114,25 @@ describe('host.branches', () => {
         expect((await ask('host.branches', { cwds: [TREE, SECRET] })).ok).toBe(false);
         expect(provider.calls).toEqual([]);
     });
+});
+
+test('a sign-in that is missing inside an environment is said to be there, and never answers for the machine', async () => {
+    inside.add(FOLDER);
+    provider.failure = new HostError('gh-unauthenticated', 'not signed in');
+
+    expect((await ask('host.branches', { cwds: [FOLDER] })).result).toEqual({
+        branches: [{ cwd: FOLDER }],
+        unreachable: 'gh-unauthenticated',
+        unreachableInside: true
+    });
+
+    provider.failure = null;
+    branches[FOLDER] = 'lexer';
+    expect((await ask('host.branches', { cwds: [TREE] })).result.branches[0].change.number).toBe(7);
+
+    inside.delete(FOLDER);
+    branches[FOLDER] = 'main';
+    expect((await ask('host.branches', { cwds: [FOLDER] })).result).toEqual({ branches: [{ cwd: FOLDER }] });
 });
 
 describe('host.change and host.checkLog', () => {

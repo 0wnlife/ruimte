@@ -1,6 +1,6 @@
 import { mkdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { codexRulesPathIn as codexRulesPathInFolder, codexRulesText, defaultCodexHome, type CodexRules } from '@adecore/agents/providers';
 import { KeyedSerializer } from '@adecore/utils/async';
 import { isNotFound } from '@adecore/utils/errors';
@@ -318,22 +318,33 @@ export async function installHooks(link: string, kind: AgentKind): Promise<Hooks
     });
 }
 
+/* Where each CLI reads user-level hooks: its config folder under the home folder, and the file in it. */
+const HOOK_PLACES: Partial<Record<AgentKind, { folder: string; file: readonly string[] }>> = {
+    claude: { folder: '.claude', file: ['settings.json'] },
+    codex: { folder: '.codex', file: ['hooks.json'] },
+    // A file of Ruimte's own among the CLI's hook files, each of which it reads.
+    grok: { folder: '.grok', file: ['hooks', 'ruimte.json'] },
+    copilot: { folder: '.copilot', file: ['hooks', 'ruimte.json'] },
+    antigravity: { folder: '.gemini', file: ['config', 'hooks.json'] }
+};
+
 /* The file a CLI reads user-level hooks from inside one of its config folders; null for a CLI whose hooks the daemon cannot read. */
 export function hookPathIn(kind: AgentKind, folder: string): string | null {
-    if (kind === 'claude') {
-        return join(folder, 'settings.json');
+    const place = HOOK_PLACES[kind];
+
+    return place === undefined ? null : join(folder, ...place.file);
+}
+
+/* A CLI's config folder and hook file on a POSIX system with this home folder, whatever this machine is; null as for `hookPathIn`. */
+export function posixHookPlace(kind: AgentKind, home: string): { folder: string; path: string } | null {
+    const place = HOOK_PLACES[kind];
+
+    if (place === undefined) {
+        return null;
     }
-    if (kind === 'codex') {
-        return join(folder, 'hooks.json');
-    }
-    // A file of Ruimte's own among the CLI's hook files, each of which it reads.
-    if (kind === 'grok' || kind === 'copilot') {
-        return join(folder, 'hooks', 'ruimte.json');
-    }
-    if (kind === 'antigravity') {
-        return join(folder, 'config', 'hooks.json');
-    }
-    return null;
+    const folder = posix.join(home, place.folder);
+
+    return { folder, path: posix.join(folder, ...place.file) };
 }
 
 /* The folder a CLI reads its own settings from when nothing points it elsewhere; null for a CLI the daemon cannot wire. */

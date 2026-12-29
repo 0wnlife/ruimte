@@ -9,8 +9,6 @@ import { DeviceDriver } from '../devices/agent-driver.ts';
 import { CLAIM_IDLE_MS } from '../devices/device-claims.ts';
 import { nextTurn, OPEN_GATE, pngOf, ReadingBackend, RecordingBackend, SIMULATOR } from '../devices/device-test-helpers.ts';
 import { DEVICE_READY_WAIT_MS, DeviceManager } from '../devices/manager.ts';
-import { placeInside } from '../testing/fake-instance.ts';
-import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { deviceToolkit } from './device-tools.ts';
 import { toolAnswer, toolCall } from './tool-test-helpers.ts';
 
@@ -569,16 +567,6 @@ describe('the tools of a device', () => {
             await rm(outside, { recursive: true, force: true });
         }
         expect(backend.actions).toHaveLength(2);
-    });
-
-    test('hands no file of a project inside an environment to a device, whose path here is another file', async () => {
-        host = {
-            ...host,
-            projects: { ...host.projects, fsOf: () => new FakeProjectFs({ place: placeInside({ environment: 'dev/box', instance: 'one' }) }) }
-        } as AgentHost;
-
-        expect((await run('device_install', { device: 'phone-1', path: 'build/Atlas.app' }))[0]).toStartWith('refused\tfiles-inside-environment\t');
-        expect(backend.actions).toEqual([]);
     });
 
     test("takes a file from the chat's own folders and the system temp folder too", async () => {

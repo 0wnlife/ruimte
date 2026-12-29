@@ -97,6 +97,8 @@ interface TestDaemonOptions extends TestSeamChoices {
     };
     /* Providers in place of the built-ins of their kind, such as the Claude API on a service of the test's own. */
     providers?: readonly ChatProvider[];
+    /* What starts a process for a chat or an environment, given the in-process CLIs; those alone unless a test has an environment whose programs are real. */
+    chatSpawn?: (clis: TestSeams['chatSpawn']) => TestSeams['chatSpawn'];
     /* Where the skills Ruimte ships are written; an empty disk in memory unless a test needs one that fails. */
     skillDisk?: SkillDisk;
 }
@@ -117,6 +119,7 @@ export async function bootTestDaemon(options: TestDaemonOptions): Promise<TestDa
         ...(accounts ? { accounts: () => accounts } : {}),
         ...(remote ? { remote: { connections: () => remote.connections, reconnect: () => remote.reconnect } } : {}),
         ...(peer ? { peerNotify: () => peer.notify } : {}),
+        ...(options.chatSpawn ? { chatSpawn: options.chatSpawn(base.chatSpawn) } : {}),
         ...(options.skillDisk ? { skillDisk: options.skillDisk } : {}),
         ...(options.nameChat ? { nameChat: options.nameChat } : {})
     };

@@ -7,6 +7,7 @@ import { pathToFileUri } from '@adecore/lsp';
 import { LANGUAGE_ERROR_CODES, type LanguageServerKind } from '@ruimte/contracts';
 import type { FileDownload } from '../disk/download.ts';
 import { sha256 } from '../disk/hash.ts';
+import { provideInsideFolders, refuseStartInside } from '../disk/machine-start.ts';
 import { tarGz } from '../disk/test-archives.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
 import type { SessionEvent } from '../wire.ts';
@@ -74,6 +75,8 @@ interface RigOptions {
     /* The main checkout and the worktrees made for agents' nodes, as the register would say. */
     agentWorktrees?: { main: string; paths: string[] };
     worktreeBuild?: WorktreeBuildChoices;
+    /* The folders of the projects beside `p1`. */
+    others?: Record<string, string>;
     /* Answers whether a path exists in place of `files` and `folders`, such as one that holds a start up. */
     exists?: (path: string) => Promise<boolean>;
 }
@@ -88,10 +91,18 @@ function rig(options: RigOptions = {}): Rig {
     const disk = new Set<string>();
     const host = new LanguageHost({
         root,
-        folderOf: (projectId) => (projectId === 'p1' ? (options.folder ?? WORK) : null),
+        folderOf: (projectId) => (projectId === 'p1' ? (options.folder ?? WORK) : (options.others?.[projectId] ?? null)),
         holders: () => [...holders],
         findProgram: (program) => (options.programs ?? []).filter((path) => basename(path) === program),
-        ...(options.agentWorktrees === undefined ? {} : { agentWorktrees: async () => options.agentWorktrees! }),
+        ...(options.agentWorktrees === undefined
+            ? {}
+            : {
+                  agentWorktrees: async (folder: string) => {
+                      await refuseStartInside(folder);
+
+                      return options.agentWorktrees!;
+                  }
+              }),
         ...(options.worktreeBuild === undefined ? {} : { worktreeBuild: options.worktreeBuild }),
         machineHome: {
             refuse: async (path) => {
@@ -2489,10 +2500,11 @@ describe('build code in the worktree of an agent', () => {
     const MAIN = resolve('/main');
     const WORKTREE = join(WORK, '.worktrees', 'agent');
 
-    async function withRust(options: Pick<RigOptions, 'agentWorktrees' | 'folder' | 'worktreeBuild' | 'untrusted'>) {
+    async function withRust(options: Pick<RigOptions, 'agentWorktrees' | 'folder' | 'worktreeBuild' | 'untrusted' | 'others'>) {
         const program = await fakeProgram('bin', 'rust-analyzer');
+        const files = [options.folder ?? WORK, ...Object.values(options.others ?? {})].map((folder) => join(folder, 'Cargo.toml'));
 
-        return installed(['rust'], { files: [join(options.folder ?? WORK, 'Cargo.toml')], programs: [program], ...options });
+        return installed(['rust'], { files, programs: [program], ...options });
     }
 
     const openRust = (host: LanguageHost, path: string) => open(host, path, 'fn main() {}', 'client-1', 'rust');
@@ -2529,6 +2541,39 @@ describe('build code in the worktree of an agent', () => {
         const outside = await withRust({});
 
         expect((await openRust(outside.host, 'src/main.rs')).servers).toEqual(['rust']);
+    });
+
+    it('turns building on for a repository while another open project is in an environment, whose servers end', async () => {
+        const inside = resolve('/inside');
+        const { host, spawner } = await withRust({ agentWorktrees: { main: MAIN, paths: [WORKTREE] }, others: { p2: inside } });
+        await openRust(host, 'src/main.rs');
+        await host.open('client-1', { projectId: 'p2', path: 'src/main.rs', languageId: 'rust', text: '' });
+        await ready(host, 'rust');
+        await until(host, async () => (await host.status('p2')).find((status) => status.server === 'rust')?.state === 'ready');
+        const stop = provideInsideFolders({ folders: () => [inside], worktreeFolders: () => [] });
+
+        try {
+            await host.stopRefused();
+            expect((await host.status('p2')).find((status) => status.server === 'rust')).toMatchObject({ state: 'crashed' });
+            expect((await host.status('p1')).find((status) => status.server === 'rust')).toMatchObject({ state: 'ready' });
+
+            // It says why it does not run, which is not that building is held, and a press on start changes nothing.
+            const started = spawner.of('rust').length;
+            await host.restart('p2', 'rust');
+            const refused = (await host.status('p2')).find((status) => status.server === 'rust');
+            expect(refused).toMatchObject({ state: 'crashed', message: expect.stringContaining('does not start here') });
+            expect(refused?.buildHeld).not.toBe(true);
+            expect(spawner.of('rust')).toHaveLength(started);
+
+            // The project that comes last in the list still hears the choice.
+            await host.end('p1');
+            await openRust(host, 'src/main.rs');
+            const statuses = await host.setWorktreeBuild('p1', true);
+            expect(statuses.find((status) => status.server === 'rust')).toMatchObject({ buildAllowed: true });
+            expect(spawner.of('rust').length).toBeGreaterThan(1);
+        } finally {
+            stop();
+        }
     });
 
     it('lets the servers of a repository build there once a person turns it on, and keeps the choice per main checkout', async () => {

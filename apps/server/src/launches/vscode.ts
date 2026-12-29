@@ -1,8 +1,11 @@
+import { homedir } from 'node:os';
+import { isAbsolute, relative, resolve } from 'node:path';
+import { isWithin } from '@adecore/utils/path';
 import { isRecord } from '@adecore/utils/record';
 import type { LaunchConfigEnv } from '@ruimte/contracts';
-import { isInside } from '../disk/paths.ts';
+import { toPosix } from '../disk/posix-path.ts';
 import { shellQuote } from '../shell-quote.ts';
-import { kindOfScript, MACHINE_DISK, portable, Unsupported, unsupported, type Built, type DetectDisk } from './detect.ts';
+import { kindOfScript, PlaceUnknown, unsupported, type Built, type SpellPath } from './detect.ts';
 
 /*
  * The node launch configurations of a `.vscode/launch.json`. Only what a launch can say is read: a
@@ -12,11 +15,10 @@ import { kindOfScript, MACHINE_DISK, portable, Unsupported, unsupported, type Bu
 
 const NODE_TYPES = new Set(['node', 'pwa-node']);
 const PLATFORM_OVERRIDES = ['osx', 'linux', 'windows'] as const;
-/* What reading a launch.json needs of the disk it is on. */
-type ReadDisk = Pick<DetectDisk, 'paths' | 'home'>;
-
 const VARIABLE = /\$\{[^}]*\}/g;
 const SCRIPT_RUNNERS = new Set(['run', 'run-script']);
+
+class Unsupported extends Error {}
 
 /* Resolves the variables a launch may use; any other one makes the whole configuration unsupported. */
 class Variables {
@@ -27,28 +29,30 @@ class Variables {
     expandedPath = false;
 
     private readonly root: string;
-    private readonly home: string | null;
+    private readonly spell: SpellPath;
 
-    constructor(root: string, home: string | null) {
+    constructor(root: string, spell: SpellPath) {
         this.root = root;
-        this.home = home;
+        this.spell = spell;
     }
 
-    expand(value: string): string {
+    /* The text as the program that starts reads it, where the launch runs. */
+    spelled(value: string): string {
+        return this.expand(value, this.spell);
+    }
+
+    expand(value: string, spell: SpellPath = (path) => path): string {
         this.expandedPath = false;
         return value.replace(VARIABLE, (token) => {
             switch (token) {
                 case '${workspaceFolder}':
                 case '${workspaceRoot}':
                     this.expandedPath = true;
-                    return this.root;
+                    return spell(this.root);
                 case '${userHome}':
-                    if (this.home === null) {
-                        throw new Unsupported(token);
-                    }
                     this.outside = true;
                     this.expandedPath = true;
-                    return this.home;
+                    return spell(homedir());
                 case '${pathSeparator}':
                 case '${/}':
                     return '/';
@@ -77,7 +81,7 @@ function envOf(value: unknown, variables: Variables): LaunchConfigEnv | undefine
         throw new Unsupported('env');
     }
     const entries = Object.entries(value as Record<string, string>).map(([name, entry]) => {
-        const expanded = variables.expand(entry);
+        const expanded = variables.spelled(entry);
         // An environment value is never relativized, so a machine path in it stays this machine's.
         variables.outside ||= variables.expandedPath;
         return [name, expanded] as const;
@@ -91,7 +95,7 @@ function scriptOf(runtimeArgs: readonly string[]): string | undefined {
     return at === -1 ? undefined : runtimeArgs[at + 1];
 }
 
-function build(configuration: Record<string, unknown>, name: string, root: string, folder: string, { paths, home }: ReadDisk): Built {
+function build(configuration: Record<string, unknown>, name: string, root: string, folder: string, spell: SpellPath): Built {
     const type = String(configuration.type);
     if (!NODE_TYPES.has(type)) {
         throw new Unsupported(type);
@@ -104,7 +108,7 @@ function build(configuration: Record<string, unknown>, name: string, root: strin
             throw new Unsupported(field);
         }
     }
-    const variables = new Variables(root, home);
+    const variables = new Variables(root, spell);
     const runtimeArgs = strings(configuration.runtimeArgs, 'runtimeArgs');
     const args = strings(configuration.args, 'args');
     if (configuration.program !== undefined && typeof configuration.program !== 'string') {
@@ -119,7 +123,7 @@ function build(configuration: Record<string, unknown>, name: string, root: strin
     if (configuration.cwd !== undefined && typeof configuration.cwd !== 'string') {
         throw new Unsupported('cwd');
     }
-    const cwd = paths.resolve(root, variables.expand(configuration.cwd ?? '${workspaceFolder}'));
+    const cwd = resolve(root, variables.expand(configuration.cwd ?? '${workspaceFolder}'));
     // An absolute path inside the project is written relative to where the command runs, the way a run file's paths are.
     const part = (value: string, executable = false): string => {
         const expanded = variables.expand(value);
@@ -127,13 +131,13 @@ function build(configuration: Record<string, unknown>, name: string, root: strin
             return shellQuote(expanded);
         }
         // Only a path a variable made absolute is the project's to place; an argument that happens to start with a slash is not.
-        if (paths.isAbsolute(expanded) && isInside(paths, folder, expanded)) {
-            const below = portable(paths.relative(cwd, expanded), paths.sep) || '.';
+        if (isAbsolute(expanded) && isWithin(folder, expanded)) {
+            const below = toPosix(relative(cwd, expanded)) || '.';
             // A bare name would be looked up on the PATH instead of in the working folder.
             return shellQuote(executable && !below.includes('/') ? `./${below}` : below);
         }
         variables.outside ||= variables.expandedPath;
-        return shellQuote(expanded);
+        return shellQuote(variables.spelled(value));
     };
     const command = [
         configuration.runtimeExecutable ?? 'node',
@@ -154,7 +158,7 @@ function build(configuration: Record<string, unknown>, name: string, root: strin
             ...(env === undefined ? {} : { env })
         },
         detail: type,
-        outside: variables.outside || !isInside(paths, folder, cwd)
+        outside: variables.outside || !isWithin(folder, cwd)
     };
 }
 
@@ -168,7 +172,7 @@ function parseJsonc(text: string): unknown {
 }
 
 /* Every configuration and compound in one launch.json; one this import cannot read comes back with the reason. */
-export function readVscodeLaunch(text: string, root: string, folder: string, disk: ReadDisk = MACHINE_DISK): Built[] {
+export function readVscodeLaunch(text: string, root: string, folder: string, spell: SpellPath = (path) => path): Built[] {
     const document = parseJsonc(text);
     if (!isRecord(document)) {
         return [];
@@ -178,9 +182,9 @@ export function readVscodeLaunch(text: string, root: string, folder: string, dis
     const read = configurations.filter(isRecord).map((configuration): Built => {
         const name = typeof configuration.name === 'string' && configuration.name.trim() !== '' ? configuration.name : 'Launch';
         try {
-            return build(configuration, name, root, folder, disk);
+            return build(configuration, name, root, folder, spell);
         } catch (error) {
-            if (error instanceof Unsupported) {
+            if (error instanceof Unsupported || error instanceof PlaceUnknown) {
                 return unsupported(name, typeof configuration.type === 'string' ? configuration.type : 'launch', error.message);
             }
             throw error;

@@ -6,7 +6,7 @@ import { NODE_SIZE, type ProjectContent } from '@ruimte/contracts';
 import { z } from 'zod';
 import { serverActions } from '../actions/server-actions-test-helpers.ts';
 import type { AgentHost } from '../agent-calls/host.ts';
-import { AgentFiles } from '../agent-files/files.ts';
+import { AgentFiles, readOpened } from '../agent-files/files.ts';
 import { ContextRefusal } from '../context/context-store.ts';
 import { ProjectError } from '../projects/project-error.ts';
 import type { IndexedPlace } from '../projects/project-index.ts';
@@ -226,7 +226,7 @@ describe('files', () => {
 
     async function opened(files: AgentFiles, path: string): Promise<string> {
         const file = await files.open(path);
-        await file.close();
+        await file.handle.close();
 
         return file.path;
     }
@@ -271,9 +271,9 @@ describe('files', () => {
         const bytes = Buffer.alloc(64);
 
         try {
-            expect(bytes.subarray(0, await file.read(bytes)).toString()).toBe('inside');
+            expect(bytes.subarray(0, await readOpened(file.handle, bytes)).toString()).toBe('inside');
         } finally {
-            await file.close();
+            await file.handle.close();
         }
     });
 });

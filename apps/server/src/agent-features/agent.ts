@@ -31,8 +31,8 @@ export const agentFeature = defineAgentFeature({
             titleFor: (id) => store.index.titleFor(id),
             lineage,
             hiddenAgents: store.hiddenAgents,
-            worktrees: git.placed.worktrees,
-            checkpoints: git.placed.checkpoints
+            worktrees: git.worktrees,
+            checkpoints: agents.checkpoints
         });
 
         return {
@@ -58,6 +58,7 @@ export const agentFeature = defineAgentFeature({
                         remoteProjectId: link.remoteProjectId,
                         ready: remote.machines.get(link.machineId) !== null
                     })),
+                worksOnMachine: (projectId) => store.worksOnMachine(projectId),
                 give: (projectId, nodeId, payload) => enqueue(projectId, nodeId, { kind: 'start-remote-agent', payload })
             }
         };

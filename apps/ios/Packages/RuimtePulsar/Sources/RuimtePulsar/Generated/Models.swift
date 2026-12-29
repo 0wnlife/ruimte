@@ -8361,9 +8361,8 @@ public struct ProjectSummary: Codable, Sendable, Equatable {
     public let `icon`: ProjectIcon
     public let `nameSource`: ProjectSummaryNameSource
     public let `scratch`: Bool?
-    public let `location`: ProjectSummaryLocation?
 
-    public init(`projectId`: String, `name`: String, `color`: String, `folder`: String, `lastOpenedAt`: Double, `closedAt`: Presence<Double> = .missing, `available`: Bool, `icon`: ProjectIcon, `nameSource`: ProjectSummaryNameSource, `scratch`: Bool? = nil, `location`: ProjectSummaryLocation? = nil) {
+    public init(`projectId`: String, `name`: String, `color`: String, `folder`: String, `lastOpenedAt`: Double, `closedAt`: Presence<Double> = .missing, `available`: Bool, `icon`: ProjectIcon, `nameSource`: ProjectSummaryNameSource, `scratch`: Bool? = nil) {
         self.`projectId` = `projectId`
         self.`name` = `name`
         self.`color` = `color`
@@ -8374,7 +8373,6 @@ public struct ProjectSummary: Codable, Sendable, Equatable {
         self.`icon` = `icon`
         self.`nameSource` = `nameSource`
         self.`scratch` = `scratch`
-        self.`location` = `location`
     }
 
     public init(from decoder: Decoder) throws {
@@ -8389,7 +8387,6 @@ public struct ProjectSummary: Codable, Sendable, Equatable {
         `icon` = try container.decode(ProjectIcon.self, forKey: .`icon`)
         `nameSource` = try container.decode(ProjectSummaryNameSource.self, forKey: .`nameSource`)
         `scratch` = try container.decodeIfPresent(Bool.self, forKey: .`scratch`)
-        `location` = try container.decodeIfPresent(ProjectSummaryLocation.self, forKey: .`location`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -8408,7 +8405,6 @@ public struct ProjectSummary: Codable, Sendable, Equatable {
         try container.encode(`icon`, forKey: .`icon`)
         try container.encode(`nameSource`, forKey: .`nameSource`)
         try container.encodeIfPresent(`scratch`, forKey: .`scratch`)
-        try container.encodeIfPresent(`location`, forKey: .`location`)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -8422,7 +8418,6 @@ public struct ProjectSummary: Codable, Sendable, Equatable {
         case `icon` = "icon"
         case `nameSource` = "nameSource"
         case `scratch` = "scratch"
-        case `location` = "location"
     }
 }
 
@@ -8540,43 +8535,6 @@ public enum ProjectSummaryNameSource: RawRepresentable, Codable, Sendable, Equat
     public func encode(to encoder: Encoder) throws {
         var container = encoder.singleValueContainer()
         try container.encode(rawValue)
-    }
-}
-
-public struct ProjectSummaryLocation: Codable, Sendable, Equatable {
-    public let `environment`: String
-    public let `instance`: String
-    public let `title`: String
-    public let `worktreeRoots`: [String]?
-
-    public init(`environment`: String, `instance`: String, `title`: String, `worktreeRoots`: [String]? = nil) {
-        self.`environment` = `environment`
-        self.`instance` = `instance`
-        self.`title` = `title`
-        self.`worktreeRoots` = `worktreeRoots`
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        `environment` = try container.decode(String.self, forKey: .`environment`)
-        `instance` = try container.decode(String.self, forKey: .`instance`)
-        `title` = try container.decode(String.self, forKey: .`title`)
-        `worktreeRoots` = try container.decodeIfPresent([String].self, forKey: .`worktreeRoots`)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(`environment`, forKey: .`environment`)
-        try container.encode(`instance`, forKey: .`instance`)
-        try container.encode(`title`, forKey: .`title`)
-        try container.encodeIfPresent(`worktreeRoots`, forKey: .`worktreeRoots`)
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case `environment` = "environment"
-        case `instance` = "instance"
-        case `title` = "title"
-        case `worktreeRoots` = "worktreeRoots"
     }
 }
 
@@ -14120,13 +14078,11 @@ public struct FsChangedEvent: Codable, Sendable, Equatable {
     public let `root`: String
     public let `paths`: [String]
     public let `changedPaths`: [String]?
-    public let `projectId`: String?
 
-    public init(`root`: String, `paths`: [String], `changedPaths`: [String]? = nil, `projectId`: String? = nil) {
+    public init(`root`: String, `paths`: [String], `changedPaths`: [String]? = nil) {
         self.`root` = `root`
         self.`paths` = `paths`
         self.`changedPaths` = `changedPaths`
-        self.`projectId` = `projectId`
     }
 
     public init(from decoder: Decoder) throws {
@@ -14134,7 +14090,6 @@ public struct FsChangedEvent: Codable, Sendable, Equatable {
         `root` = try container.decode(String.self, forKey: .`root`)
         `paths` = try container.decode([String].self, forKey: .`paths`)
         `changedPaths` = try container.decodeIfPresent([String].self, forKey: .`changedPaths`)
-        `projectId` = try container.decodeIfPresent(String.self, forKey: .`projectId`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -14142,14 +14097,12 @@ public struct FsChangedEvent: Codable, Sendable, Equatable {
         try container.encode(`root`, forKey: .`root`)
         try container.encode(`paths`, forKey: .`paths`)
         try container.encodeIfPresent(`changedPaths`, forKey: .`changedPaths`)
-        try container.encodeIfPresent(`projectId`, forKey: .`projectId`)
     }
 
     private enum CodingKeys: String, CodingKey {
         case `root` = "root"
         case `paths` = "paths"
         case `changedPaths` = "changedPaths"
-        case `projectId` = "projectId"
     }
 }
 

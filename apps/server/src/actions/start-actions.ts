@@ -30,7 +30,6 @@ import { modeForOpening } from '../agent-calls/mode.ts';
 import { EFFORT_REFUSALS, selectionForOpening } from '../agent-calls/model.ts';
 import type { FirstPrompt } from '../agent-calls/pending-prompts.ts';
 import { checkCwd } from '../agent-calls/project-paths.ts';
-import { onProjectFs, projectFsOf, workPlaceOf, type WorkPlace } from '../agent-calls/project-place.ts';
 import { reachedPlace } from '../agent-calls/reach.ts';
 import { refuseRemoteStart, resolveMachine, sourceCheckout } from '../agent-calls/remote-agent.ts';
 import { startInputHash } from '../agent-calls/start-claims.ts';
@@ -42,12 +41,11 @@ import { OPENING_OFF_CANVAS, canvasFor, canvasLines } from '../canvas/canvases.t
 import { MAX_CANVAS_NODES, NEW_NODE, canvasFull, newNode, nodeLines, nodesNamed, withoutNodes } from '../canvas/nodes.ts';
 import { groupMembers, placeFree, placeInGroup, placeTeam } from '../canvas/placement.ts';
 import { designTaskNote } from '../context/context-note.ts';
-import { storedPlace } from '../disk/fs-place.ts';
-import type { ProjectFs } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
 import type { WorktreeWant } from '../git/worktree-host.ts';
 import { newId } from '../projects/ids.ts';
-import { untrustedStartProblem, type PlacedFolder } from '../projects/untrusted.ts';
+import type { IndexedPlace } from '../projects/project-index.ts';
+import { untrustedStartProblem } from '../projects/untrusted.ts';
 import { opensAsChat } from '../providers/table.ts';
 import { refuseMissingNodes } from '../views/own-view.ts';
 import { MAX_PROJECT_VIEWS } from '../views/views.ts';
@@ -61,27 +59,19 @@ function kindOf(starts: Pick<AgentStartHost, 'provider'>, role: TeamRole): 'chat
 }
 
 /*
- * A path the untrusted folders are judged against, in the place its project lives: the machine, or the instance whose
- * file system it is on, since a path inside can equal a folder here and the one says nothing about the other.
- */
-function placedPath(path: string | undefined, fs: ProjectFs): PlacedFolder | undefined {
-    return path === undefined ? undefined : { path, place: storedPlace(fs.place) };
-}
-
-/*
  * An agent that came from another machine, or that stands in a folder made from its work, opens nothing
  * that would load the configuration of those files: the same refusals `peer.taskStart` gives.
  */
 function refuseUntrustedStart(
     host: ServerActionContext['host'],
     callerId: string,
-    cwd: PlacedFolder | undefined,
+    cwd: string | undefined,
     agents: Array<{ provider: AgentKind; chat: boolean }>,
-    folder?: PlacedFolder
+    folder?: string
 ): void {
     const { untrusted } = host;
     // A bounded opener is no node and gives no cwd, so the folder it works in is what is judged for it.
-    const inUntrusted = [cwd, folder].some((placed) => placed !== undefined && untrusted.inFolder(placed.path, placed.place));
+    const inUntrusted = (cwd !== undefined && untrusted.inFolder(cwd)) || (folder !== undefined && untrusted.inFolder(folder));
     if (!untrusted.node(callerId) && !inUntrusted) {
         return;
     }
@@ -300,13 +290,13 @@ function staysWithoutAgent(ids: readonly string[], failure: unknown): CodedError
  */
 async function startWorktrees(
     caller: AgentCall,
-    place: WorkPlace,
+    place: IndexedPlace,
     remote: boolean,
     dryRun: boolean,
     cwd: string | undefined,
     wants: () => WorktreeWant[]
 ): Promise<{ source: string | undefined; made: StartWorktree[]; undo(): Promise<void> }> {
-    const from = await worktreeSource(caller, place.folder, cwd, place.fs);
+    const from = await worktreeSource(caller, place.folder, cwd);
     refuseSetFields(from, { machine: remote, base: wants().some((want) => want.base !== undefined) });
     const source = remote ? await sourceCheckout(caller.host, place, caller.caller) : undefined;
     if (remote || dryRun) {
@@ -484,11 +474,6 @@ async function startDesignChat(input: StartInput, call: Parameters<StartHandler>
         });
 }
 
-/* A cwd a caller gave, judged on the file system its project lives on, git there listing the worktrees. */
-function checkWorkCwd(host: AgentHost, work: WorkPlace, cwd: string): Promise<string> {
-    return onProjectFs(work.fs, () => checkCwd(work.folder, cwd, (folder) => host.checkouts.paths(folder), work.fs));
-}
-
 const startAgent: StartHandler = (input, call) => callerStarts.run(call.actor.id, async () => await startAgentNow(input, call));
 
 /* The start itself; a retried one never gets here, since its claim answers first. */
@@ -576,26 +561,18 @@ const startAgentNow: StartHandler = async (input, call) => {
         requireInstalled(host.starts, await host.starts.installedAgents(), kind);
     }
 
-    const work = workPlaceOf(host.projects, place);
-
     // Everything that touches the disk or git runs before the lock, so a slow repository holds up no save.
     const onLine = !chat || input.machine != null;
-    const prompt = await startPrompt(input.prompt ?? null, input.promptFile ?? null, host, work.folder, onLine, work.fs);
+    const prompt = await startPrompt(input.prompt ?? null, input.promptFile ?? null, host, place.folder, onLine);
     requireTaskPrompt(input.task ?? null, prompt, onLine);
-    const checkedCwd = input.cwd == null ? undefined : await checkWorkCwd(host, work, input.cwd);
+    const checkedCwd = input.cwd == null ? undefined : await checkCwd(place.folder, input.cwd, (folder) => host.checkouts.paths(folder));
     // A bounded opener gives no cwd, and an agent of another project stands in none of this one's folders, so the project's own folder is judged for both.
-    refuseUntrustedStart(
-        host,
-        caller.caller,
-        placedPath(checkedCwd, work.fs),
-        [{ provider: kind, chat }],
-        bounded || context.origin !== undefined ? placedPath(place.folder, projectFsOf(host.projects, place.projectId)) : undefined
-    );
+    refuseUntrustedStart(host, caller.caller, checkedCwd, [{ provider: kind, chat }], bounded || context.origin !== undefined ? place.folder : undefined);
     const runtimeMode = chat ? (input.mode ?? undefined) : terminalMode(caller, input.mode ?? undefined, ceiling);
     const account = await namedAccount(caller, kind, place.projectId, input.account, input.machine);
     context.stillAllowed?.();
     const worktrees = input.worktree
-        ? await startWorktrees(caller, work, remote !== null, dryRun, checkedCwd, () => {
+        ? await startWorktrees(caller, place, remote !== null, dryRun, checkedCwd, () => {
               const want = input.branch == null ? { fresh: branchSlug(input.task ?? input.title ?? kind) } : { branch: input.branch };
               return [input.base == null ? want : { ...want, base: input.base }];
           })
@@ -638,8 +615,7 @@ const startAgentNow: StartHandler = async (input, call) => {
                       place.folder,
                       content.views,
                       (host.hiddenAgents?.designFolders(place.projectId) ?? []).map((agent) => agent.folder),
-                      input.task ?? input.title ?? 'design',
-                      projectFsOf(host.projects, place.projectId)
+                      input.task ?? input.title ?? 'design'
                   )
                 : undefined;
 
@@ -787,7 +763,7 @@ const startAgentNow: StartHandler = async (input, call) => {
                     node: kindName,
                     provider: kind,
                     ...(selection ? { selection } : {}),
-                    cwd: cwd ?? work.folder,
+                    cwd: cwd ?? place.folder,
                     ...(runtimeMode === undefined ? {} : { runtimeMode }),
                     ceiling,
                     ...(account === undefined ? {} : { account })
@@ -927,19 +903,17 @@ async function startTeam(...[input, call]: Parameters<TeamHandler>): Promise<Awa
         roles.forEach((role, index) => requireInstalled(host.starts, installed, role.provider, `role ${index} (${role.provider})`));
     }
 
-    const work = workPlaceOf(host.projects, place);
-
     // Everything that touches the disk or git runs before the lock, so a slow repository holds up no save.
-    const cwd = input.cwd === null ? undefined : await checkWorkCwd(host, work, input.cwd);
+    const cwd = input.cwd === null ? undefined : await checkCwd(place.folder, input.cwd, (folder) => host.checkouts.paths(folder));
     refuseUntrustedStart(
         host,
         caller.caller,
-        placedPath(cwd, work.fs),
+        cwd,
         roles.map((role) => ({ provider: role.provider, chat: kindOf(host.starts, role) === 'chat' })),
-        context.origin === undefined ? undefined : placedPath(place.folder, projectFsOf(host.projects, place.projectId))
+        context.origin === undefined ? undefined : place.folder
     );
     const worktrees = input.worktree
-        ? await startWorktrees(caller, work, remote !== null, dryRun, cwd, () => roles.map((role) => ({ fresh: branchSlug(role.title) })))
+        ? await startWorktrees(caller, place, remote !== null, dryRun, cwd, () => roles.map((role) => ({ fresh: branchSlug(role.title) })))
         : null;
     const source = worktrees?.source;
     const roleCwds = roles.map((_role, index) => worktrees?.made[index]?.cwd ?? cwd);
@@ -1119,7 +1093,7 @@ async function startTeam(...[input, call]: Parameters<TeamHandler>): Promise<Awa
                         node: made.kind,
                         provider: made.provider,
                         ...(selections[index] ? { selection: selections[index] } : {}),
-                        cwd: roleCwds[index] ?? work.folder,
+                        cwd: roleCwds[index] ?? place.folder,
                         ...(modes[index] === undefined ? {} : { runtimeMode: modes[index] }),
                         ceiling,
                         ...(accounts[index] === undefined ? {} : { account: accounts[index] })

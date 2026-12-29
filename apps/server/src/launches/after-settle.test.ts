@@ -67,7 +67,7 @@ function deps(): AfterSettleDeps {
             running: (path, { name }) => void tested.push(`running ${path} ${name}`),
             waiting: (path) => void tested.push(`waiting ${path}`),
             held: (path) => void tested.push(`held ${path}`),
-            lapsed: (_projectId, path) => void tested.push(`lapsed ${path}`),
+            lapsed: (path) => void tested.push(`lapsed ${path}`),
             ended: (path, _launch, files, { exitCode }) => void tested.push(`ended ${path} ${files?.tree} ${exitCode}`)
         },
         chats: {
@@ -503,57 +503,66 @@ describe('running it', () => {
 });
 
 describe('a project whose environment is not ready', () => {
+    const entry = {
+        id: 'entry-0',
+        projectId: 'p1',
+        target: 'chat-1',
+        kind: 'run-after-settle',
+        payload: { turnId: 'turn-1', launchId: 'run-tests', worktree: WORKTREE }
+    } as unknown as RunAfterSettleEntry;
+    const notReady = (): never => {
+        throw new LaunchError('environment-not-ready', 'Start it first.');
+    };
     let ready: boolean;
 
     beforeEach(async () => {
         ready = false;
-        const reached = deps();
-        settle = new AfterSettleLaunches({
-            ...reached,
-            worktreesOf: async () => {
-                if (!ready) {
-                    throw new LaunchError('environment-not-ready', 'Start it first.');
-                }
-                return worktrees;
-            }
-        });
+        settle = new AfterSettleLaunches({ ...deps(), worktreesOf: async () => (ready ? worktrees : notReady()) });
         await choose('run-tests');
         chats.set('chat-1', chat());
     });
 
     test('keeps the run it owes until the environment is ready', async () => {
-        const entry = {
-            id: 'entry-0',
-            projectId: 'p1',
-            target: 'chat-1',
-            kind: 'run-after-settle',
-            payload: { turnId: 'turn-1', launchId: 'run-tests', worktree: WORKTREE }
-        };
-        entries.push(entry as unknown as OutboxEntry);
+        entries.push(entry as OutboxEntry);
 
-        expect(await settle.handle(entry as unknown as RunAfterSettleEntry)).toBe('wait');
+        expect(await settle.handle(entry)).toBe('wait');
         expect(started).toEqual([]);
         expect(store.handledTurn('chat-1')).toBeNull();
 
-        settle.readyAgain(new Set(['p2']));
+        settle.readyAgain((projectId) => projectId === 'p2');
         expect(woken).toEqual([]);
-        settle.readyAgain(new Set(['p1']));
+        settle.readyAgain((projectId) => projectId === 'p1');
         expect(woken).toEqual(['chat-1']);
 
         ready = true;
-        expect(await settle.handle(entry as unknown as RunAfterSettleEntry)).toBeUndefined();
+        expect(await settle.handle(entry)).toBeUndefined();
         expect(started).toHaveLength(1);
     });
 
+    test('keeps it too when the environment stops right before the start, and says nothing failed', async () => {
+        const reached = deps();
+        settle = new AfterSettleLaunches({ ...reached, runner: { ...reached.runner, startIn: async () => notReady() } });
+
+        expect(await settle.handle(entry)).toBe('wait');
+        expect(store.handledTurn('chat-1')).toBeNull();
+        expect(notes).toEqual([]);
+    });
+
     test('owes the run of a chat that settled meanwhile once it is ready', async () => {
+        const failures = spyOn(console, 'error').mockImplementation(() => undefined);
         tell('chat-1');
         await flush();
         expect(entries).toEqual([]);
 
         ready = true;
-        settle.readyAgain(new Set(['p1']));
+        settle.readyAgain((projectId) => projectId === 'p2');
+        await flush();
+        expect(entries).toEqual([]);
+        settle.readyAgain((projectId) => projectId === 'p1');
         await flush();
 
         expect(entries).toMatchObject([{ target: 'chat-1', payload: { turnId: 'turn-1', worktree: WORKTREE } }]);
+        expect(failures).not.toHaveBeenCalled();
+        failures.mockRestore();
     });
 });

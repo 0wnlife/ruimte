@@ -1,54 +1,76 @@
-import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { ManualClock } from '@adecore/agents/testing';
-import { locationKey } from '../environments/location.ts';
-import { placeInside } from '../testing/fake-instance.ts';
-import { FakeProjectFs } from '../testing/fake-project-fs.ts';
+import type { ProjectContent } from '@ruimte/contracts';
+import type { EnvironmentProvider } from '../environments/provider.ts';
+import type { ProjectStore } from '../projects/project-store.ts';
 import { bootTestDaemon, releasedProject, stopAll, type TestDaemon } from '../testing/test-daemon.ts';
 
-/* What a daemon wires its language servers to, for a project that lives inside an environment. */
-const BOX = { environment: 'dev/box', instance: 'one' };
-let daemon: TestDaemon;
-let fs: FakeProjectFs;
-let released: Awaited<ReturnType<typeof releasedProject>>;
+const CONTENT = {
+    name: 'Shop',
+    color: '#123456',
+    views: [{ kind: 'canvas', id: 'main', name: 'Canvas', nodes: [], texts: [], edges: [], layouts: [] }]
+} as ProjectContent;
 
-beforeAll(async () => {
-    released = await releasedProject('ruimte-wired-language-', { name: 'repo', color: '#123456', views: [] });
-    fs = new FakeProjectFs({ place: placeInside(BOX) }).seed({ [`${released.folder}/eslint.config.js`]: '', [`${released.folder}/a.ts`]: '' });
-    // As the registry says of a project inside; the folder of the same path stays on the machine.
-    spyOn(released.store, 'locationOf').mockImplementation(() => ({ ...BOX, title: 'Dev box' }));
-    spyOn(released.store, 'fsOf').mockImplementation(() => fs);
-    daemon = await bootTestDaemon({ home: released.home, store: released.store, clock: new ManualClock() });
-    daemon.bundles.language.host.subscribe('client-1', () => undefined);
+/* An environment that is there and does not run, so binding a project to it starts nothing. */
+const STOPPED: EnvironmentProvider = {
+    id: 'acme.box/box',
+    instance: 1,
+    title: 'Box',
+    description: '',
+    joinsArguments: false,
+    actions: [],
+    network: () => Promise.resolve('host'),
+    detect: () => Promise.resolve(true),
+    status: () => Promise.resolve({ state: 'stopped' }),
+    control: () => Promise.resolve(),
+    exec: () => Promise.resolve(['box']),
+    mounts: () => Promise.resolve([])
+};
+
+let root: string;
+let store: ProjectStore;
+let projectId: string;
+let daemon: TestDaemon;
+
+beforeEach(async () => {
+    let home: string;
+    ({ root, home, store, projectId } = await releasedProject('ruimte-wire-language-', CONTENT));
+    daemon = await bootTestDaemon({ home, store, clock: new ManualClock() });
 });
 
-afterAll(() => stopAll([daemon], released.store, released.root));
+afterEach(() => stopAll([daemon], store, root));
 
-async function serversOfScript(): Promise<readonly string[]> {
-    const { host } = daemon.bundles.language;
-    const target = { projectId: released.projectId, path: 'a.ts' };
-    const { servers } = await host.open('client-1', { ...target, languageId: 'typescript', text: '' });
+test('has the language servers ask again when a project is bound to an environment', async () => {
+    const { environments, language } = daemon.bundles;
+    environments.environments.attach({ environments: () => [STOPPED], onEnvironmentsChanged: () => () => undefined });
+    const asked = spyOn(language.host, 'stopRefused');
 
-    await host.closeDocument('client-1', target);
+    await environments.environments.bind(projectId, STOPPED.id);
 
-    return servers;
-}
+    expect(asked).toHaveBeenCalledTimes(1);
+});
 
-describe('the language servers of a project inside an environment', () => {
-    test('read the worktrees of agents with the git of that environment', async () => {
-        await daemon.bundles.language.host.setWorktreeBuild(released.projectId, true).catch(() => undefined);
-
-        expect(fs.ran.some(({ argv }) => argv[0] === 'git')).toBe(true);
+test('has the language servers follow a project the moment it is linked, and back to this machine once it is not', async () => {
+    const { environments, language, git } = daemon.bundles;
+    spyOn(git.placed.worktrees, 'agentWorktrees').mockResolvedValue(null);
+    const typescript = async () => (await language.host.status(projectId)).find(({ server }) => server === 'typescript');
+    environments.environments.attach({ environments: () => [STOPPED], onEnvironmentsChanged: () => () => undefined });
+    spyOn(store, 'holdersOf').mockReturnValue(['client-1']);
+    const told = Promise.withResolvers<void>();
+    language.host.subscribe('client-1', (event) => {
+        if (event.event === 'language.status' && event.payload.status.message?.includes('Box is not ready') === true) {
+            told.resolve();
+        }
     });
+    await language.host.open('client-1', { projectId, path: 'a.ts', languageId: 'typescript', text: '' });
+    expect(await typescript()).toMatchObject({ state: 'not-installed' });
+    expect((await typescript())?.message).toBeUndefined();
 
-    test('run no code of the project in a folder another machine sent there, and only there', async () => {
-        const { peers } = released.store;
-        expect(await serversOfScript()).toEqual(['typescript', 'eslint']);
+    await environments.environments.bind(projectId, STOPPED.id);
+    // Told, without anyone asking.
+    await told.promise;
+    expect(await typescript()).toMatchObject({ state: 'not-installed', unavailable: true, message: expect.stringContaining('Box is not ready') });
 
-        // The folder with the same path on the machine is another one.
-        await peers.untrustFolder(released.folder, 'work');
-        expect(await serversOfScript()).toEqual(['typescript', 'eslint']);
-
-        await peers.untrustFolder(released.folder, 'work', locationKey(BOX));
-        expect(await serversOfScript()).toEqual(['typescript']);
-    });
+    await environments.environments.bind(projectId, null);
+    expect((await typescript())?.message).toBeUndefined();
 });

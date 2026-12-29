@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +6,7 @@ import { FakeWatch } from '@adecore/agents/testing';
 import type { LaunchConfigEntry, LaunchStartResult, LaunchStatus } from '@ruimte/contracts';
 import { checkCwd } from '../agent-calls/project-paths.ts';
 import { ManualTimers } from '../computer/computer-test-helpers.ts';
-import { instanceKey } from '../disk/place-key.ts';
+import { projectKey } from '../disk/place-key.ts';
 import type { WorktreePlace } from '../git/worktree-place.ts';
 import { FakePtyAdapter } from '../pty/fake-pty.ts';
 import { CommandApprovals } from '../sessions/command-approvals.ts';
@@ -14,7 +14,7 @@ import { SessionManager } from '../sessions/manager.ts';
 import { OPEN_BOUNDS } from '../sessions/open-bounds-test-helpers.ts';
 import { TEST_GIT_BASH } from '../sessions/test-helpers.ts';
 import { LaunchApprovalRequests, type HeldStart } from './approval-requests.ts';
-import { launchSessionIdOf, LaunchRunner, PROBE_INTERVAL_MS, STOP_GRACE_MS, STOP_WAIT_MS } from './runner.ts';
+import { launchSessionIdOf, LaunchRunner, PROBE_INTERVAL_MS, STOP_GRACE_MS, STOP_WAIT_MS, type LaunchPlace } from './runner.ts';
 import { managerSessions } from './sessions.ts';
 import { launchDigest, type LaunchStore } from './store.ts';
 import { editLaunchOnDisk, launchStoreFor } from './test-helpers.ts';
@@ -423,29 +423,6 @@ describe('LaunchRunner', () => {
         expect(ptyOf('run-tests').signals).toEqual([]);
     });
 
-    test('a service whose environment cannot be asked is asked again until it answers', async () => {
-        await store.save('p1', 0, [server]);
-        let ready = false;
-        runner.close();
-        runner = runnerWith({
-            probe: () => {
-                if (!ready) {
-                    throw new Error('Its environment is not ready');
-                }
-
-                return Promise.resolve(true);
-            }
-        });
-        await runner.start('p1', 'run-server', { actor: 'person' });
-        await flush();
-        expect(runner.list().map(({ state }) => state)).toEqual(['starting']);
-
-        ready = true;
-        timers.advance(60_000);
-        await flush();
-        expect(runner.list().map(({ state }) => state)).toEqual(['running']);
-    });
-
     test('closing the runner while the port check is in flight leaves no retry timer', async () => {
         await store.save('p1', 0, [server]);
         runner.close();
@@ -840,50 +817,123 @@ describe('a launch in worktrees', () => {
         await store.approveWorktrees('p1', 'run-tests');
         await placed.start('p1', 'run-tests', { actor: 'agent', place: fix });
         await placed.start('p1', 'run-tests', { actor: 'agent', place: other });
-        await placed.worktreeRemoved({ place: null, path: fix.path });
+        await placed.worktreeRemoved(fix.path);
 
         expect(placed.list().map(({ worktree }) => worktree)).toEqual([other.path]);
         expect(worktreeStatuses.at(-1)).toMatchObject({ worktree: fix.path, state: 'exited', stopped: true });
     });
-
-    test('a worktree removed at the same path in another place ends nothing here', async () => {
-        await store.save('p1', 0, [tests]);
-        await store.approveWorktrees('p1', 'run-tests');
-        await placed.start('p1', 'run-tests', { actor: 'agent', place: fix });
-        await placed.worktreeRemoved({ place: instanceKey('dev/box', 'one'), path: fix.path });
-
-        expect(placed.list().map(({ state }) => state)).toEqual(['running']);
-    });
 });
 
-describe('launches of projects in different places on one port', () => {
-    async function startBoth(networks: Record<string, string>): Promise<LaunchStartResult> {
+describe('a project whose work runs in an environment', () => {
+    const NOT_READY: LaunchPlace = { notReady: 'Docker is not ready' };
+    let place: LaunchPlace;
+    let asked: string[];
+
+    /* A second project, `p2`, over the same folder, whose launches run on this machine. */
+    function placed(): LaunchRunner {
+        return runnerWith({
+            store: storeOfTwo,
+            placeOf: async (projectId) => (projectId === 'p1' ? place : { network: 'machine' }),
+            probe: async (_host, port, projectId) => {
+                asked.push(projectId);
+
+                return listening.has(port);
+            }
+        });
+    }
+    let storeOfTwo: LaunchStore;
+
+    beforeEach(async () => {
+        place = { network: 'net:[42]' };
+        asked = [];
         const approvals = new CommandApprovals(join(root, 'home'));
         await approvals.load();
-        const other = join(root, 'other');
-        await mkdir(join(other, 'backend'), { recursive: true });
-        const both = launchStoreFor(folder, approvals, fake, {
-            projects: { folderOf: (projectId) => (projectId === 'p1' ? folder : other), worktreePaths: () => Promise.resolve([]) }
-        });
-        const apart = runnerWith({ store: both, whereOf: (projectId) => ({ place: instanceKey('dev/box', projectId), network: networks[projectId]! }) });
-
-        try {
-            await both.save('p1', 0, [server]);
-            await both.save('p2', 0, [server]);
-            await apart.start('p1', 'run-server', { actor: 'person' });
-
-            return await apart.start('p2', 'run-server', { actor: 'person' });
-        } finally {
-            apart.close();
-            both.closeAll();
-        }
-    }
-
-    test('run side by side in networks of their own', async () => {
-        expect(await startBoth({ p1: 'machine', p2: 'boot/net:[2]' })).toEqual({ outcome: 'started' });
+        storeOfTwo = launchStoreFor(folder, approvals, fake, { projects: { folderOf: () => folder, worktreePaths: () => Promise.resolve([]) } });
     });
 
-    test("are in each other's way in one network", async () => {
-        expect(await startBoth({ p1: 'machine', p2: 'machine' })).toMatchObject({ outcome: 'busy', busy: { projectId: 'p1', port: 8000 } });
+    test('has its service asked for as one of that project', async () => {
+        runner = placed();
+        await storeOfTwo.save('p1', 0, [server]);
+        listening.add(8000);
+        await runner.start('p1', 'run-server', { actor: 'person' });
+        await until(() => runner.list()[0]?.state === 'running');
+
+        expect(asked).toEqual(['p1']);
+    });
+
+    test('shares no port with a launch on another network, and does with one on its own', async () => {
+        runner = placed();
+        await storeOfTwo.save('p1', 0, [server]);
+        await runner.start('p1', 'run-server', { actor: 'person' });
+
+        expect(await runner.start('p2', 'run-server', { actor: 'person' })).toEqual({ outcome: 'started' });
+        expect(await runner.stop('p2', 'run-server', { force: true })).toBe(1);
+        await until(() => runner.running('p2') === 0);
+        expect(await runner.stop('p1', 'run-server', { force: true })).toBe(1);
+        await until(() => runner.running('p1') === 0);
+
+        // The environment shares the network of this machine now.
+        place = { network: 'machine' };
+        await runner.start('p1', 'run-server', { actor: 'person' });
+        expect(await runner.start('p2', 'run-server', { actor: 'person' })).toEqual({
+            outcome: 'busy',
+            busy: { projectId: 'p1', launchId: 'run-server', port: 8000 }
+        });
+    });
+
+    test('starts nothing while that is not ready, and says why', async () => {
+        place = NOT_READY;
+        runner = placed();
+        await storeOfTwo.save('p1', 0, [server]);
+
+        await expect(runner.start('p1', 'run-server', { actor: 'person' })).rejects.toMatchObject({
+            code: 'environment-not-ready',
+            message: 'Docker is not ready'
+        });
+        const [resolved] = await storeOfTwo.resolveAll('p1');
+        await expect(runner.startIn(resolved!, folder)).rejects.toMatchObject({ code: 'environment-not-ready' });
+        // A folder nobody can look up now is no reason of its own, or the task would count as failed.
+        await expect(runner.startIn({ ...resolved!, cwd: join(root, 'elsewhere') }, folder)).rejects.toMatchObject({ code: 'environment-not-ready' });
+        expect(adapter.spawned).toHaveLength(0);
+    });
+
+    test('starts what starts with it once that is ready, once', async () => {
+        place = NOT_READY;
+        runner = placed();
+        await storeOfTwo.save('p1', 0, [{ ...tests, autostart: true }]);
+        await runner.opened('p1');
+        // News that brings nothing leaves it waiting.
+        await runner.placeMoved(projectKey('p1'));
+        expect(adapter.spawned).toHaveLength(0);
+
+        place = { network: 'net:[42]' };
+        await runner.placeMoved(projectKey('p2'));
+        expect(adapter.spawned).toHaveLength(0);
+        await runner.placeMoved(projectKey('p1'));
+        ptyOf('run-tests').exit(0);
+        await until(() => runner.running('p1') === 0);
+        await runner.placeMoved(projectKey('p1'));
+        expect(adapter.spawned.map((pty) => pty.options.args.at(-1))).toEqual([tests.command]);
+    });
+
+    test('starts nothing for a project that closed while it waited', async () => {
+        place = NOT_READY;
+        runner = placed();
+        await storeOfTwo.save('p1', 0, [{ ...tests, autostart: true }]);
+        await runner.opened('p1');
+        await runner.end('p1');
+
+        place = { network: 'net:[42]' };
+        await runner.placeMoved(projectKey('p1'));
+        expect(adapter.spawned).toHaveLength(0);
+    });
+
+    test('says nothing of an environment when nothing starts with the project', async () => {
+        const placeOf = jest.fn(async () => NOT_READY);
+        runner = runnerWith({ placeOf });
+        await store.save('p1', 0, [tests]);
+        await runner.opened('p1');
+
+        expect(placeOf).not.toHaveBeenCalled();
     });
 });

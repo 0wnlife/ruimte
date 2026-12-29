@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentHost } from '../agent-calls/host.ts';
+import { fakeInsideProject } from '../fs/inside-lookup-test-helpers.ts';
 import type { LanguageAgentHost } from '../language/agent-language.ts';
 import { toolAnswer, toolCall } from './tool-test-helpers.ts';
 
@@ -226,5 +227,25 @@ describe('language tools', () => {
         expect((await file('diagnostics', 'db/missing.sql'))[0]).toStartWith('refused\tbad-path\t');
         expect((await file('diagnostics', 'db'))[0]).toStartWith('refused\tbad-path\t');
         expect(asked).toEqual([]);
+    });
+
+    test('asks about a file that exists only inside by the path an agent has there, held to its project', async () => {
+        const box = fakeInsideProject('p1', folder, {
+            '/workspaces/app.worktrees/fix/report.sql': 'SELECT 1;\n',
+            '/workspaces/secret/report.sql': 'SELECT 2;\n'
+        });
+
+        try {
+            await file('diagnostics', '/workspaces/app.worktrees/fix/report.sql');
+            await file('diagnostics', '/workspaces/app/db/report.sql');
+            expect((await file('diagnostics', '/workspaces/secret/report.sql'))[0]).toStartWith('refused\t');
+        } finally {
+            box.stop();
+        }
+
+        expect(asked).toEqual([
+            { action: 'diagnostics', path: box.at('/workspaces/app.worktrees/fix/report.sql') },
+            { action: 'diagnostics', path: join(folder, 'db', 'report.sql') }
+        ]);
     });
 });

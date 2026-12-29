@@ -88,16 +88,3 @@ export function isScratchProject(current: ProjectSummary | null): boolean {
 export function shownFolderOf(current: ProjectSummary | null): string | null {
     return current === null || isScratchProject(current) ? null : current.folder;
 }
-
-/*
- * Whether the open project lives inside an environment: its files are there and never on the machine's disk, so what
- * reads only that disk (its file manager, Quick Look, the clipboard, a browser by file URL) takes a copy the machine
- * makes of a file (`files/machine-copy.ts`), and a folder is shown in the files panel instead of the file manager.
- */
-export function isInsideProject(current: ProjectSummary | null): boolean {
-    return current !== null && current.location !== undefined;
-}
-
-export function useInsideProject(): boolean {
-    return useProject((s) => isInsideProject(s.current));
-}

@@ -36,7 +36,7 @@ function ports(): { ports: ApprovalPorts; calls: Calls; waiting: Waiting } {
         waiting,
         ports: {
             content: async () => content,
-            modePlaceOf: (nodeId) => `/nowhere/${nodeId}`,
+            folderOf: (projectId) => `/nowhere/${projectId}`,
             chatApprovals: (chatId) => (chatId === 'chat-1' ? [{ requestId: 'req-1', toolName: 'Bash', description: 'rm -rf build' }] : []),
             answerChat: (chatId, requestId, decision) => {
                 calls.chat.push(`${chatId}/${requestId}/${decision}`);

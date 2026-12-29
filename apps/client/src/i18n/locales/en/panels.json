@@ -143,6 +143,7 @@
         "reading": "Reading {{name}}…",
         "revealIn": "Reveal in {{app}}",
         "revealCopyIn": "Reveal a copy in {{app}}",
+        "openInBrowserFailed": "Could not open this page",
         "tab": {
             "close": "Close tab",
             "closeAll": "Close all tabs",
@@ -250,7 +251,6 @@
             "keepEditing": "Keep editing"
         },
         "revealFailed": "Could not show this in the file manager",
-        "openInBrowserFailed": "Could not open this page",
         "breadcrumb": "Cursor location",
         "agent": {
             "editing": "{{name}} is editing",
@@ -900,6 +900,7 @@
             "addCheck": "Add {{name}} to chat",
             "logFailed": "Could not read the log of {{name}}",
             "signIn": "Sign in to the GitHub CLI on {{machine}} to see pull requests.",
+            "signInInside": "Sign in to the GitHub CLI inside this project's environment to see pull requests.",
             "unreachable": "Could not read pull requests from GitHub.",
             "toChat": {
                 "check": "Check \"{{name}}\" of pull request #{{number}} failed, {{lines}}.",

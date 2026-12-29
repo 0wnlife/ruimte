@@ -153,14 +153,15 @@ export function soleRepo(folder: string): GitRepo[] {
 /*
  * Asks which repositories a folder holds. A real answer, an empty one included, goes to `answered`.
  * A link that dropped answers nothing: the list on screen stays and `again` fires once the link is
- * open. An ask that timed out on a link that stays open goes to `timedOut`, since no status change
- * would ever ask again. Any other failure is an answer of no repository. Returns the cancel.
+ * open. An ask that timed out on a link that stays open goes to `unread`, since no status change
+ * would ever ask again, and so does one where git does not run on the machine: the folder may well be a
+ * repository. Any other failure is an answer of no repository. Returns the cancel.
  */
 export function readProjectRepos(
     transport: Pick<Transport, 'request' | 'subscribeStatus'>,
     folder: string,
     fresh: boolean,
-    on: { answered(answer: { repos: readonly GitRepo[]; truncated: boolean }): void; again(): void; timedOut(): void }
+    on: { answered(answer: { repos: readonly GitRepo[]; truncated: boolean }): void; again(): void; unread(): void }
 ): () => void {
     let cancelled = false;
     let stopWaiting: (() => void) | null = null;
@@ -175,8 +176,8 @@ export function readProjectRepos(
             if (cancelled) {
                 return;
             }
-            if (error instanceof TransportError && error.code === 'timeout') {
-                on.timedOut();
+            if (error instanceof TransportError && (error.code === 'timeout' || error.code === 'runs-inside')) {
+                on.unread();
                 return;
             }
             if (isConnectionError(error)) {
@@ -230,8 +231,8 @@ export function useProjectRepos(folder: string | null): ProjectRepos {
                 setList({ key, repos: answer.repos, truncated: answer.truncated });
             },
             again: () => setNonce((count) => count + 1),
-            // The folder itself stands in until a refresh answers.
-            timedOut: () => setList((previous) => (previous?.key === key ? previous : { key, repos: soleRepo(folder), truncated: false }))
+            // The folder itself stands in until a refresh answers, and its own status says why there is none.
+            unread: () => setList((previous) => (previous?.key === key ? previous : { key, repos: soleRepo(folder), truncated: false }))
         });
     }, [transport, folder, key, nonce]);
 
@@ -259,7 +260,7 @@ export function useFolderInRepo(folder: string | null): boolean {
         return readProjectRepos(transport, folder, false, {
             answered: (listed) => setAnswer({ key, repos: listed.repos }),
             again: () => setNonce((count) => count + 1),
-            timedOut: () => undefined
+            unread: () => undefined
         });
     }, [endpointId, folder, key, nonce]);
 

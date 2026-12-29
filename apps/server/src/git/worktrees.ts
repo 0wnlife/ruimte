@@ -7,19 +7,18 @@ import type { GitRepo, GitReposResult, UncopiedFile, Worktree, WorktreeWork } fr
 import { homeFolder } from '@ruimte/service/home';
 import { ClientSinks } from '../client-sinks.ts';
 import { isHidden, orAbsent } from '../disk/fs-error.ts';
-import { storedKey, storedPlace } from '../disk/fs-place.ts';
+import { storedKey } from '../disk/fs-place.ts';
 import type { PlaceKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
 import type { SessionSink } from '../wire.ts';
 import { trustGitFolder } from './bare-repository.ts';
 import { checkpointIndexFile, folderKey } from './checkpoints.ts';
 import { existingGitPaths } from './conflict.ts';
-import { currentGit, gitInside, gitPaths, gitWithin, gitCacheKey } from './executor.ts';
+import { currentGit, gitCacheKey, gitInside, gitPath, gitPaths, gitReaches, gitWithin } from './executor.ts';
 import type { NewWorktree } from './ignored-copies.ts';
-import type { PlacedWorktree } from './placed-worktree.ts';
 import { localBranch, parseWorktreeList, withOperationBranches, type Listed } from './refs.ts';
 import { cachedRepos } from './repo-cache.ts';
-import { makeRepoFolder, repoFileExists } from './repo-files.ts';
+import { makeRepoFolder, repoFileExists, worktreeFolderMode } from './repo-files.ts';
 import { GitError, READ_ONLY_GIT, git, gitOrThrow as run, runGit, toplevel, verifyRev } from './run.ts';
 import { parsePorcelain, resolveBase } from './status.ts';
 import type { WorktreeAgent, WorktreeAgents } from './worktree-merge.ts';
@@ -183,7 +182,7 @@ export async function stopOrRefuse(
 type ChoosePort = (projectId: string, path: string, wanted?: number) => Promise<number | null>;
 
 /* What the worktrees need to know of work that came from another machine, which a folder cut from it carries along. */
-interface ForeignWork {
+export interface ForeignWork {
     /* The local branches whose work another machine sent. */
     branches(): readonly string[];
     /* The folders made from such work, whatever branch they are on now. */
@@ -192,12 +191,23 @@ interface ForeignWork {
     untrust(path: string, branch: string): Promise<void>;
 }
 
+/* The worktrees of a project whose git runs inside an environment that does not show the machine's worktree folder: they exist only there. */
+export interface WorktreesInside {
+    /* The folder inside for the worktrees of each repository or folder of a project that has one. */
+    rootsOf(project: PlaceKey): readonly { repository: string; root: string }[];
+    /* Hears the worktrees git lists for a repository there, wherever a person made them, so their files are reached. */
+    listed(project: PlaceKey, repository: string, worktrees: readonly string[]): Promise<void>;
+}
+
+const NONE_INSIDE: WorktreesInside = { rootsOf: () => [], listed: async () => undefined };
+
 /*
  * Worktrees of a repository, kept outside it so the repository itself stays clean:
  * `<worktree folder>/<repo name>-<hash of its path>/<branch>`, with `worktrees.json` in `$RUIMTE_HOME/worktrees`.
  * The worktree folder is that same folder until a person on the machine picks another, which only new worktrees follow.
  * A repository inside an environment (the executor in effect, `run.ts`) keeps its worktrees inside too
  * (`insideWorktreeFolder`), while its register stays on the machine, keyed by the environment and the path.
+ * So does one of the machine whose git runs in an environment that does not show the worktree folder (`roomFor`).
  * Git is the truth about which worktrees exist; the register adds where each was made from and for
  * which node. Nothing in here removes a worktree that holds work unless it is told to with force.
  */
@@ -207,17 +217,14 @@ export class Worktrees {
     private readonly checkoutRoot: () => string | null;
     private readonly agents: WorktreeAgents;
     private readonly foreign: ForeignWork | undefined;
-    // Per environment (`storedPlace`), the worktree folder a person chose there; null keeps them beside the repository.
-    private insideRoot: (environment: PlaceKey) => string | null = () => null;
-    // Per environment and repository, where its worktrees go when no person chose a folder there: as decided once for that folder.
-    private besideRoot: (environment: PlaceKey, main: string) => string | null = () => null;
     private readonly now: () => number;
     private readonly listRepos: (folder: string) => Promise<GitReposResult>;
     readonly sets: WorktreeSetRegister;
     private readonly sinks = new ClientSinks();
-    private readonly removed = new Set<(worktree: PlacedWorktree) => void>();
+    private readonly removed = new Set<(path: string) => void>();
     private copyFiles: (worktree: NewWorktree) => Promise<UncopiedFile[]> = async () => [];
     private choosePort: ChoosePort = async () => null;
+    private inside = NONE_INSIDE;
     // One removal at a time per repository, so two clients never inspect the same worktree against each other's half-done work.
     private readonly locks = new KeyedSerializer();
     // One per repository, since a register only makes the writes of its own instance wait for each other.
@@ -244,33 +251,50 @@ export class Worktrees {
         this.now = now;
     }
 
-    /* Where new checkouts of repositories inside an environment go, read for each one. */
-    rootsInside(rootOf: (environment: PlaceKey) => string | null): void {
-        this.insideRoot = rootOf;
-    }
-
-    /* Where the worktrees of a repository inside an environment go when no person chose a folder there (`InsideWorktreeRoots`). */
-    rootsBeside(rootOf: (environment: PlaceKey, main: string) => string | null): void {
-        this.besideRoot = rootOf;
-    }
-
     /*
      * The folder the worktrees made here lie under: the machine's worktree folder, or inside an environment the
      * one for this repository. `main` is needed only inside, where every repository has its own.
      */
     checkoutFolder(main?: string): string {
-        const environment = storedPlace(currentGit().fs.place);
-
-        if (environment === null) {
+        if (!gitInside()) {
             return this.checkoutRoot() ?? this.root;
         }
         if (main === undefined) {
             throw new GitError('git-failed', 'Inside an environment every repository has a worktree folder of its own.');
         }
 
-        const chosen = this.insideRoot(environment);
+        return insideWorktreeFolder(main);
+    }
 
-        return chosen === null ? (this.besideRoot(environment, main) ?? insideWorktreeFolder(main)) : insideWorktreeFolder(main, chosen);
+    /*
+     * The folder a new worktree or worktree set of a folder goes in, made when it was not there: the one place that decides
+     * it. Git that runs inside an environment for a folder of the machine sees only what is shared with it, so without the
+     * machine's worktree folder among that they exist only inside, beside the folder there and never in it.
+     */
+    async roomFor(folder: string): Promise<string> {
+        const own = this.checkoutFolder(folder);
+        // Inside an instance the folder is the one of this repository already.
+        const room = !gitReaches(own) ? this.roomInside(folder) : gitInside() ? own : join(own, folderKey(folder));
+
+        await makeRepoFolder(room, worktreeFolderMode());
+
+        return room;
+    }
+
+    /* The folder that exists only inside for a folder: its own, or one named after it in that of the nearest folder around it. */
+    private roomInside(folder: string): string {
+        const { place } = currentGit().fs;
+        const known = place.kind === 'mounted' ? this.inside.rootsOf(place.id) : [];
+        // Beside a folder of a repository is still in that repository.
+        const [nearest] = known
+            .filter(({ repository, root }) => gitWithin(repository, folder) && !known.some((other) => gitWithin(other.repository, root)))
+            .sort((left, right) => right.repository.length - left.repository.length);
+
+        if (nearest === undefined) {
+            throw new GitError('git-failed', `There is no folder inside the environment for the worktrees of ${folder}.`);
+        }
+
+        return nearest.repository === folder ? nearest.root : gitPaths().join(nearest.root, folderKey(folder));
     }
 
     subscribe(clientId: string, sink: SessionSink): () => void {
@@ -282,14 +306,19 @@ export class Worktrees {
         return (await this.read(folder)).main;
     }
 
-    /* Hears every worktree this daemon removed, on the machine or inside an environment, for what is kept about it elsewhere. */
-    onRemoved(listener: (worktree: PlacedWorktree) => void): void {
+    /* Hears the path of every worktree this daemon removed, for what is kept about it elsewhere. */
+    onRemoved(listener: (path: string) => void): void {
         this.removed.add(listener);
     }
 
     /* Says what puts the ignored files a person chose into every worktree made from here on. */
     provideFiles(copy: (worktree: NewWorktree) => Promise<UncopiedFile[]>): void {
         this.copyFiles = copy;
+    }
+
+    /* Says where the worktrees are that exist only inside an environment. */
+    provideInside(inside: WorktreesInside): void {
+        this.inside = inside;
     }
 
     /* Says what chooses the port of every worktree made from here on. */
@@ -535,11 +564,12 @@ export class Worktrees {
         }
         await options.beforeAdd?.(path, branch);
         // Run in the main checkout, so a new branch names its start: HEAD of the checkout it was made from.
+        const target = gitPath(path);
         const added = await runGit(
             [
                 ...hooks,
                 ...(await checkoutWorkers(main)),
-                ...(branchExists ? ['worktree', 'add', path, branch] : ['worktree', 'add', '-b', branch, path, ...(head ? [head] : [])])
+                ...(branchExists ? ['worktree', 'add', target, branch] : ['worktree', 'add', '-b', branch, target, ...(head ? [head] : [])])
             ],
             main
         );
@@ -585,9 +615,12 @@ export class Worktrees {
 
     /* Tells whoever keeps something about a worktree, or the folder of a set, that it is gone. */
     wasRemoved(path: string): void {
-        const worktree = { place: storedPlace(currentGit().fs.place), path };
+        // What is kept elsewhere is kept by a path on the machine, where the same path may be another worktree.
+        if (gitInside()) {
+            return;
+        }
 
-        this.removed.forEach((listener) => listener(worktree));
+        this.removed.forEach((listener) => listener(path));
     }
 
     /* Tries the ignored files of a worktree this daemon made again; the ones that arrived before stay as they are. */
@@ -667,9 +700,8 @@ export class Worktrees {
         wanted: string | undefined
     ): Promise<string> {
         const paths = gitPaths();
-        const own = this.checkoutFolder(main);
-        const dir = wanted === undefined ? (gitInside() ? own : join(own, folderKey(main))) : paths.dirname(wanted);
-        await makeRepoFolder(dir, 0o700);
+        const dir = wanted === undefined ? await this.roomFor(main) : paths.dirname(wanted);
+        await makeRepoFolder(dir, worktreeFolderMode());
         const real = await currentGit().fs.realpath(dir);
 
         return wanted === undefined ? await freeFolder(real, branch, entries, records) : paths.join(real, paths.basename(wanted));
@@ -896,6 +928,16 @@ export class Worktrees {
             await trustGitFolder(currentGit().fs, main);
         }
 
+        const { place } = currentGit().fs;
+
+        if (place.kind === 'mounted' && main !== undefined) {
+            await this.inside.listed(
+                place.id,
+                main,
+                entries.filter((entry) => !entry.prunable).map((entry) => entry.path)
+            );
+        }
+
         return await withOperationBranches(entries);
     }
 
@@ -997,7 +1039,7 @@ export class Worktrees {
         }
         // Without a person's force git does the last check itself, which closes the gap between the count and the removal.
         const flags = !force ? [] : entry.locked ? ['--force', '--force'] : ['--force'];
-        const removed = await runGit(['worktree', 'remove', ...flags, entry.path], main);
+        const removed = await runGit(['worktree', 'remove', ...flags, gitPath(entry.path)], main);
         if (removed.code === 0) {
             return;
         }

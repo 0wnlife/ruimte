@@ -1,6 +1,5 @@
 import type { ActionHandlers } from '@ruimte/actions';
 import { checkInsideFile } from '../agent-calls/project-paths.ts';
-import { onProjectFs, projectFsOf } from '../agent-calls/project-place.ts';
 import type { LanguageAgentHost } from '../language/agent-language.ts';
 import { hostService, type ServerActionContext } from './context.ts';
 
@@ -8,13 +7,9 @@ function languageOf(context: ServerActionContext): LanguageAgentHost {
     return hostService(context, 'language', 'no-language-servers', 'This machine runs no language servers');
 }
 
-/*
- * The file the call names, held to the project folder and its worktrees the way every tool's path is, on the file
- * system the project lives on: a project inside an environment is judged there, and its servers run there too.
- */
+/* The file the call names, held to the project folder and its worktrees the way every tool's path is. */
 function fileOf(context: ServerActionContext, path: string): Promise<string> {
-    const fs = projectFsOf(context.host.projects, context.place.projectId);
-    return onProjectFs(fs, () => checkInsideFile(context.place.folder, path, (folder) => context.host.checkouts.paths(folder), fs));
+    return checkInsideFile(context.place.folder, path, context.host.checkouts.paths);
 }
 
 export const languageActions: ActionHandlers<ServerActionContext> = {
