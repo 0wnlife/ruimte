@@ -1,11 +1,12 @@
 import type { CanvasNodeKind } from '@ruimte/contracts';
 import { onlyCameraMoved } from '@/canvas-model/camera-slice';
-import { liveCanvases, subscribeCanvases } from '@/state/canvas';
+import type { CanvasState } from '@/state/canvas';
 import { currentEndpointId } from '@/state/current-endpoint';
-import { useDocument } from '@/state/document';
 import { useEndpoints } from '@/state/endpoints';
 import { endpointKey, endpointOfNode, splitKey } from '@/state/keys';
-import { nodeRefsOfView, projectNodes } from '@/state/view-nodes';
+import { nodeRefsOfView, nodesOfViewIn, projectNodesOf } from '@/state/view-nodes';
+import { defaultWorkspaceStores } from '@/state/workspace';
+import type { WorkspaceStores } from '@/state/workspace-stores';
 
 /*
  * How a node left the document. `closed` is this client taking it out, which ends its session. `gone`
@@ -21,15 +22,15 @@ type NodeEnder = (endpointId: string, id: string, kind: CanvasNodeKind, exit: No
  * Every node of the project on any view, keyed on its machine. A session ends when its id leaves the
  * document, not the screen, since a view switch takes nodes off the canvas while they keep running.
  */
-function liveNodes(): Map<string, CanvasNodeKind> {
+function liveNodesOf(stores: WorkspaceStores): Map<string, CanvasNodeKind> {
     const endpointId = currentEndpointId();
     const live = new Map<string, CanvasNodeKind>();
-    for (const node of projectNodes()) {
+    for (const node of projectNodesOf(stores)) {
         live.set(endpointKey(endpointOfNode(node, endpointId), node.id), node.kind);
     }
     // A deleted view that can still be taken back keeps what runs on it until it is purged.
-    for (const { view } of useDocument.getState().trashed) {
-        for (const node of nodeRefsOfView(view)) {
+    for (const { view } of stores.document.getState().trashed) {
+        for (const node of nodeRefsOfView(view, nodesOfViewIn(stores))) {
             live.set(endpointKey(endpointOfNode(node, endpointId), node.id), node.kind);
         }
     }
@@ -41,8 +42,13 @@ function liveNodes(): Map<string, CanvasNodeKind> {
  * only once the change that took it out has settled, a microtask after it: a move that drops a node in
  * one store before another store takes it (a view put on a canvas, a node opened as a view) runs in one
  * synchronous call, and a node that stood nowhere for that moment keeps its session.
+ *
+ * One project per watch, by its stores: the window's own unless they say another. The project in front would not do,
+ * since going to another one takes every node of the first away at once.
  */
-export function watchNodes(end: NodeEnder): () => void {
+export function watchNodes(end: NodeEnder, stores: WorkspaceStores = defaultWorkspaceStores): () => void {
+    const liveNodes = (): Map<string, CanvasNodeKind> => liveNodesOf(stores);
+    const liveCanvases = (): [string, CanvasState][] => stores.canvases.live().map(([viewId, store]) => [viewId, store.getState()]);
     let previous = liveNodes();
     /* What was live when the project on screen began to be read again from disk. */
     let beforeReload: Map<string, CanvasNodeKind> | null = null;
@@ -111,15 +117,15 @@ export function watchNodes(end: NodeEnder): () => void {
     const canvasLoading = (): boolean => liveCanvases().some(([, state]) => state.loading);
     const canvasMerging = (): boolean => liveCanvases().some(([, state]) => state.merging);
     nodesMoved();
-    const offCanvas = subscribeCanvases((_viewId, state, previous) => {
+    const offCanvas = stores.canvases.subscribe((_viewId, state, previous) => {
         // A camera that moved ends no session, and a canvas moves it every frame of a pan or a zoom.
         if (onlyCameraMoved(state, previous)) {
             return;
         }
 
-        step(nodesMoved(), canvasLoading() || useDocument.getState().loading, canvasMerging() || useDocument.getState().merging);
+        step(nodesMoved(), canvasLoading() || stores.document.getState().loading, canvasMerging() || stores.document.getState().merging);
     });
-    const offDocument = useDocument.subscribe((state, before) => {
+    const offDocument = stores.document.subscribe((state, before) => {
         if (followReload(state.reloading, before.reloading)) {
             return;
         }

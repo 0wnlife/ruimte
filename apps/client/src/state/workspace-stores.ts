@@ -6,12 +6,13 @@ import type { DiagramState } from '@/state/diagram';
 import type { DocumentState } from '@/state/document';
 import type { DrawingState } from '@/state/drawing';
 import type { EditorRegistry } from '@/state/editors';
+import { frontStores, ProjectStoresContext, subscribeFront } from '@/state/front';
 import type { ProjectState } from '@/state/project';
 
 /*
- * The stores of the open project. A window shows one project, so the app holds one set on module
- * level; a test that wants isolation makes its own (`testing/workspace-stores.ts`). The types come
- * in type-only, so nothing here imports a store at runtime and the store modules can import this one.
+ * The stores of one project. The window's own project has the set on module level, a guest on a main canvas one of its own
+ * (`state/front.ts`), and a test that wants isolation makes its own (`testing/workspace-stores.ts`). The types come in
+ * type-only, so nothing here imports a store at runtime and the store modules can import this one.
  */
 export interface WorkspaceStores {
     /* The three that hold a view each are registries, one editor per view the grid has on screen. */
@@ -34,13 +35,111 @@ interface StoreHook<T> extends StoreApi<T> {
     <U>(selector: (state: T) => U): U;
 }
 
-export function storeHook<T>(store: StoreApi<T>): StoreHook<T> {
-    const hook = (<U>(selector?: (state: T) => U): T | U => useStore(store, selector as (state: T) => U)) as StoreHook<T>;
-    hook.getState = store.getState;
-    hook.getInitialState = store.getInitialState;
-    hook.setState = store.setState;
-    hook.subscribe = store.subscribe;
+/* Which store of a set a hook is about. */
+type PickOf<T> = (stores: WorkspaceStores) => T;
+
+/*
+ * The store of the project in front as one store. To a subscriber another project in front looks like the state changing
+ * at once, which is also what opening another project looks like.
+ */
+function frontStore<T>(own: StoreApi<T>, pick: PickOf<StoreApi<T>>): StoreApi<T> {
+    const current = (): StoreApi<T> => {
+        const stores = frontStores();
+
+        return stores === null ? own : pick(stores);
+    };
+
+    return {
+        getState: () => current().getState(),
+        getInitialState: () => own.getInitialState(),
+        setState: ((...args: Parameters<StoreApi<T>['setState']>) => current().setState(...args)) as StoreApi<T>['setState'],
+        subscribe(listener) {
+            let store = current();
+            let off = store.subscribe(listener);
+            let gone = false;
+            const offFront = subscribeFront(() => {
+                // Another listener of this same change may have ended this one.
+                if (gone) {
+                    return;
+                }
+
+                const before = store.getState();
+                off();
+                store = current();
+                off = store.subscribe(listener);
+                listener(store.getState(), before);
+            });
+
+            return () => {
+                gone = true;
+                offFront();
+                off();
+            };
+        }
+    };
+}
+
+/* A hook over one store of the project a component is drawn for, and outside a render over that of the project in front. */
+export function storeHook<T>(own: StoreApi<T>, pick: PickOf<StoreApi<T>>): StoreHook<T> {
+    const front = frontStore(own, pick);
+    const useProjectStore = (): StoreApi<T> => {
+        const stores = useContext(ProjectStoresContext);
+
+        return stores === null ? front : pick(stores);
+    };
+    const hook = (<U>(selector?: (state: T) => U): T | U => useStore(useProjectStore(), selector as (state: T) => U)) as StoreHook<T>;
+    hook.getState = front.getState;
+    hook.getInitialState = front.getInitialState;
+    hook.setState = front.setState;
+    hook.subscribe = front.subscribe;
     return hook;
+}
+
+/* The editors of the project in front as one registry. Another project in front is another shape. */
+export function frontRegistry<T>(own: EditorRegistry<T>, pick: PickOf<EditorRegistry<T>>): EditorRegistry<T> {
+    const current = (): EditorRegistry<T> => {
+        const stores = frontStores();
+
+        return stores === null ? own : pick(stores);
+    };
+    const following = (listen: (registry: EditorRegistry<T>) => () => void, moved: () => void): (() => void) => {
+        let off = listen(current());
+        let gone = false;
+        const offFront = subscribeFront(() => {
+            if (gone) {
+                return;
+            }
+
+            off();
+            off = listen(current());
+            moved();
+        });
+
+        return () => {
+            gone = true;
+            offFront();
+            off();
+        };
+    };
+
+    return {
+        get blank() {
+            return current().blank;
+        },
+        of: (viewId) => current().of(viewId),
+        peek: (viewId) => current().peek(viewId),
+        live: () => current().live(),
+        release: (viewId) => current().release(viewId),
+        keep: (viewIds) => current().keep(viewIds),
+        subscribe: (listener) =>
+            following(
+                (registry) => registry.subscribe(listener),
+                () => undefined
+            ),
+        focused: () => current().focused(),
+        focus: (viewId) => current().focus(viewId),
+        subscribeShape: (listener) => following((registry) => registry.subscribeShape(listener), listener)
+    };
 }
 
 export function resolveEditor<T>(registry: EditorRegistry<T>, cell: string | null): StoreApi<T> {
@@ -54,8 +153,10 @@ export function resolveEditor<T>(registry: EditorRegistry<T>, cell: string | nul
  * when it subscribes or writes rather than reads, since `getState()` would land on the focused cell
  * even while the component sits in one beside it.
  */
-export function useEditorStoreOf<T>(registry: EditorRegistry<T>): StoreApi<T> {
+export function useEditorStoreOf<T>(front: EditorRegistry<T>, pick: PickOf<EditorRegistry<T>>): StoreApi<T> {
     const cell = useContext(CellViewContext);
+    const stores = useContext(ProjectStoresContext);
+    const registry = stores === null ? front : pick(stores);
     // The shape rather than the contents. Which editor this is changes far less often than what is in it.
     return useSyncExternalStore(registry.subscribeShape, () => resolveEditor(registry, cell));
 }
@@ -87,9 +188,9 @@ export interface EditorHook<T> {
     <U>(selector: (state: T) => U): U;
 }
 
-/* One editor of the open project, as a hook. A view with no editor of this kind (a chat where a canvas is asked for) reads the blank one. */
-export function editorHook<T>(registry: EditorRegistry<T>): EditorHook<T> {
-    return (<U>(selector?: (state: T) => U): T | U => useStore(useEditorStoreOf(registry), selector as (state: T) => U)) as EditorHook<T>;
+/* One editor of the project a component is drawn for, as a hook. A view with no editor of this kind (a chat where a canvas is asked for) reads the blank one. */
+export function editorHook<T>(front: EditorRegistry<T>, pick: PickOf<EditorRegistry<T>>): EditorHook<T> {
+    return (<U>(selector?: (state: T) => U): T | U => useStore(useEditorStoreOf(front, pick), selector as (state: T) => U)) as EditorHook<T>;
 }
 
 /*

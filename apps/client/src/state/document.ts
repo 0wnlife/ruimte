@@ -24,8 +24,8 @@ import { useContext } from 'react';
 import { createStore, type StoreApi } from 'zustand';
 import type { LooseStrip } from '@/layout/legacy-files-cell';
 import type { CellAt, SplitDirection, SplitZone } from '@/layout/split';
-import { defaultCanvases } from '@/state/canvas';
-import { defaultDiagrams } from '@/state/diagram';
+import { windowCanvases } from '@/state/canvas';
+import { windowDiagrams } from '@/state/diagram';
 import { createDocumentContentSlice } from '@/state/document-content-slice';
 import { createDocumentGridSlice } from '@/state/document-grid-slice';
 import {
@@ -41,7 +41,7 @@ import { createDocumentNodesSlice } from '@/state/document-nodes-slice';
 import { createDocumentPlaneSlice } from '@/state/document-plane-slice';
 import { createDocumentTabsSlice } from '@/state/document-tabs-slice';
 import { createDocumentViewsSlice } from '@/state/document-views-slice';
-import { defaultDrawings } from '@/state/drawing';
+import { windowDrawings } from '@/state/drawing';
 import type { CrossMove, MovedItems } from '@/state/moved-items';
 import { CellViewContext, storeHook } from '@/state/workspace-stores';
 import type { CanvasPatch } from './canvas-model';
@@ -280,9 +280,10 @@ export function createDocumentStore(peers: DocumentPeers): StoreApi<DocumentStat
     });
 }
 
-export const defaultDocumentStore = createDocumentStore({ canvases: defaultCanvases, drawings: defaultDrawings, diagrams: defaultDiagrams });
+/* The window's own project, which has the grid. */
+export const defaultDocumentStore = createDocumentStore({ canvases: windowCanvases, drawings: windowDrawings, diagrams: windowDiagrams });
 
-export const useDocument = storeHook(defaultDocumentStore);
+export const useDocument = storeHook(defaultDocumentStore, (stores) => stores.document);
 
 /*
  * Whether the cell a component is drawn in has the focus; true outside a cell. A body that takes the

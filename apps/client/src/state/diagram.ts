@@ -4,6 +4,7 @@ import { createStore, type StoreApi } from 'zustand';
 import { createCameraSlice, type CameraSlice } from '@/canvas-model/camera-slice';
 import { editorBindings } from '@/state/editor-bindings';
 import { createEditorRegistry, finishLoad, savedFileSetters, type SavedFileSetters } from '@/state/editors';
+import { frontRegistry } from '@/state/workspace-stores';
 
 export interface DiagramState extends CameraSlice, SavedFileSetters<DiagramDocument> {
     viewId: string | null;
@@ -225,7 +226,10 @@ export function createDiagramStore(frame: (callback: () => void) => void = (call
 
 const defaultDiagramStore = createDiagramStore();
 
-export const defaultDiagrams = createEditorRegistry(createDiagramStore, defaultDiagramStore);
+/* The editors of the window's own project, and those of the project in front, which is what nearly every reader means. */
+export const windowDiagrams = createEditorRegistry(createDiagramStore, defaultDiagramStore);
+
+export const defaultDiagrams = frontRegistry(windowDiagrams, (stores) => stores.diagrams);
 
 export const {
     use: useDiagram,
@@ -233,4 +237,4 @@ export const {
     focused: focusedDiagram,
     live: liveDiagram,
     subscribe: subscribeDiagrams
-} = editorBindings(defaultDiagrams);
+} = editorBindings(defaultDiagrams, (stores) => stores.diagrams);

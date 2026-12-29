@@ -42,7 +42,7 @@ export function startSessionLifecycle(): () => void {
  * nothing shows again before the project opens, which loads it anew.
  */
 export function forgetProjectSessions(endpointId: string, views: readonly ProjectView[]): void {
-    for (const node of views.flatMap(nodeRefsOfView)) {
+    for (const node of views.flatMap((view) => nodeRefsOfView(view))) {
         const machine = endpointOfNode(node, endpointId);
 
         if (node.kind === 'terminal') {

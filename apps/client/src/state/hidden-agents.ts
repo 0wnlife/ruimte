@@ -75,7 +75,7 @@ function agentsOf(ids: readonly string[], tasks: TasksById | undefined, runners:
 }
 
 function placedIds(views: readonly ProjectView[]): string[] {
-    return views.flatMap(nodeRefsOfView).map((node) => node.id);
+    return views.flatMap((view) => nodeRefsOfView(view)).map((node) => node.id);
 }
 
 /* The hidden agents of the project on screen, without one whose chat the machine no longer has. */

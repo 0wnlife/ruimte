@@ -62,9 +62,10 @@ export function createProjectStore(): StoreApi<ProjectState> {
     }));
 }
 
+/* The window's own project. */
 export const defaultProjectStore = createProjectStore();
 
-export const useProject = storeHook(defaultProjectStore);
+export const useProject = storeHook(defaultProjectStore, (stores) => stores.project);
 
 function projectKeyOf({ current, currentEndpointId }: Pick<ProjectState, 'current' | 'currentEndpointId'>): string | null {
     return current === null || currentEndpointId === null ? null : endpointKey(currentEndpointId, current.projectId);
