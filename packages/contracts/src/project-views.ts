@@ -290,7 +290,7 @@ export function withNodeAsView(views: readonly ProjectView[], nodeId: string): {
         if (!node.device) {
             return null;
         }
-        view = { ...extras, kind: 'device', ...named, device: node.device };
+        view = { ...extras, kind: 'device', ...named, device: node.device, ...(node.deviceInside ? { deviceInside: node.deviceInside } : {}) };
     } else {
         view = {
             kind: node.kind,
@@ -340,7 +340,7 @@ export function withViewAsNode(
         source.kind === 'browser'
             ? { url: source.url, ...(source.browserOwner ? { browserOwner: source.browserOwner } : {}) }
             : source.kind === 'device'
-              ? { device: source.device }
+              ? { device: source.device, ...(source.deviceInside ? { deviceInside: source.deviceInside } : {}) }
               : source.kind === 'design'
                 ? { ...source.node, path: source.path, ...(source.chats ? { chats: source.chats } : {}) }
                 : source.node;

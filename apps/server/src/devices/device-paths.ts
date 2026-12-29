@@ -16,6 +16,20 @@ export function actionPaths(action: DeviceAction): string[] {
     }
 }
 
+/* The same action with every path of `actionPaths` as another place goes by it. */
+export function mapActionPaths(action: DeviceAction, map: (path: string) => string): DeviceAction {
+    switch (action.action) {
+        case 'installApp':
+            return { ...action, path: map(action.path) };
+        case 'addMedia':
+            return { ...action, paths: action.paths.map(map) };
+        case 'setCamera':
+            return action.path === undefined ? action : { ...action, path: map(action.path) };
+        default:
+            return action;
+    }
+}
+
 export function requireExtension(path: string, allowed: readonly string[], takes: string): void {
     const extension = extname(path.replace(/\/+$/, '')).toLowerCase();
     if (!allowed.includes(extension)) {

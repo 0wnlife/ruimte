@@ -1,5 +1,5 @@
 import { lstat, readdir } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { ToolRefusal } from '@adecore/agents/context';
 import { isWithin } from '@adecore/utils/path';
 import { designNodeChats, isCanvasView, isChatHostView, isDesignView, type ProjectContent } from '@ruimte/contracts';
@@ -10,9 +10,14 @@ import { findAt, insidePlaceAt, isGone, namedInside, type Found } from '../fs/in
 import { InsideError, type InsidePlace } from '../fs/inside-place.ts';
 import type { HiddenAgentStore } from '../projects/hidden-agents.ts';
 
-/* A path that passed: as it was asked, where it really is and what stands there. `inside` when the machine does not have it. */
+/*
+ * A path that passed: as it was asked, where it really is and what stands there. `shared` is where it really is by the
+ * folder it lies in as the project spells that one, which is how an environment that shows the folder knows it. `inside`
+ * when the machine does not have it.
+ */
 interface Checked extends Found {
     resolved: string;
+    shared: string;
     inside: InsidePlace | null;
 }
 
@@ -91,7 +96,7 @@ async function checkOnlyInside(folder: string, rule: InsideRule, resolved: strin
         throw notThere(rule, resolved);
     }
 
-    return { ...found, resolved, inside: place };
+    return { ...found, resolved, shared: found.real, inside: place };
 }
 
 async function checkOnMachine(
@@ -108,11 +113,12 @@ async function checkOnMachine(
     const { real } = found;
     const realFolder = await realOrNull(folder);
     if (realFolder !== null && isWithin(realFolder, real)) {
-        return { ...found, resolved, inside: null };
+        return { ...found, resolved, shared: join(folder, relative(realFolder, real)), inside: null };
     }
     const paths = await worktreePaths(folder);
-    const roots = await Promise.all([...paths, ...also].map(realOrNull));
-    if (!roots.some((root) => root !== null && isWithin(root, real))) {
+    const roots = await Promise.all([...paths, ...also].map(async (root) => ({ root, realRoot: await realOrNull(root) })));
+    const holding = roots.find(({ realRoot }) => realRoot !== null && isWithin(realRoot, real));
+    if (holding === undefined || holding.realRoot === null) {
         // The paths as git has them, not the real ones the comparison ran on: those are what a caller can type back.
         throw new ToolRefusal(
             rule.outsideCode,
@@ -124,7 +130,7 @@ async function checkOnMachine(
             ]
         );
     }
-    return { ...found, resolved, inside: null };
+    return { ...found, resolved, shared: join(holding.root, relative(holding.realRoot, real)), inside: null };
 }
 
 const CWD_RULE: InsideRule = { flag: 'cwd', badCode: 'bad-cwd', outsideCode: 'cwd-outside-project' };
@@ -223,6 +229,19 @@ export async function checkInsideOnlyFile(folder: string, path: string): Promise
     return { real, fs: inside.fs };
 }
 
+// An app bundle has many files, but never this many.
+const MAX_BUNDLE_ENTRIES = 20_000;
+
+/* A path an agent hands a device, with every link in it followed. */
+export interface DevicePath {
+    /* Where it really is, for a program of this machine. */
+    real: string;
+    /* The same by the project's own spelling of its folders, for a program inside an environment that shows them. */
+    shared: string;
+    /* The files to read it from when it exists only inside an environment; null for one this machine has. */
+    inside: ProjectFs | null;
+}
+
 /*
  * A file or an app bundle an agent hands a device, inside the project folder, its worktrees or the folders
  * in `also`, as its real path so a link swapped in after the check leads nowhere new. A bundle is a folder,
@@ -233,16 +252,15 @@ export async function checkDevicePath(
     path: string,
     worktreePaths: (folder: string) => Promise<string[]>,
     also: readonly string[] = []
-): Promise<string> {
-    const { real, stat, inside } = await checkInsideProject(folder, DEVICE_PATH_RULE, path, worktreePaths, also);
-    if (inside !== null) {
-        throw new ToolRefusal(
-            DEVICE_PATH_RULE.badCode,
-            `${path} exists only inside an environment, and a device takes a file from this machine; put it in the project folder first`
-        );
-    }
+): Promise<DevicePath> {
+    const { real, shared, stat, inside } = await checkInsideProject(folder, DEVICE_PATH_RULE, path, worktreePaths, also);
+    const checked: DevicePath = { real, shared, inside: inside?.fs ?? null };
     if (stat.kind !== 'directory') {
-        return real;
+        return checked;
+    }
+    if (inside !== null) {
+        await checkLinksInside(folder, inside.fs, real);
+        return checked;
     }
     for (const name of await readdir(real, { recursive: true })) {
         const inner = join(real, name);
@@ -250,7 +268,27 @@ export async function checkDevicePath(
             await checkInsideProject(folder, DEVICE_PATH_RULE, inner, worktreePaths, also);
         }
     }
-    return real;
+    return checked;
+}
+
+async function checkLinksInside(folder: string, fs: ProjectFs, bundle: string): Promise<void> {
+    const folders = [bundle];
+    let seen = 0;
+    for (let current = folders.pop(); current !== undefined; current = folders.pop()) {
+        const entries = await fs.names(current);
+        seen += entries.length;
+        if (seen > MAX_BUNDLE_ENTRIES) {
+            throw new ToolRefusal(DEVICE_PATH_RULE.badCode, `${bundle} holds too many files to hand to a device`);
+        }
+        for (const entry of entries) {
+            const path = fs.path.join(current, entry.name);
+            if (entry.kind === 'directory') {
+                folders.push(path);
+            } else if (entry.kind === 'symlink') {
+                await checkOnlyInside(folder, DEVICE_PATH_RULE, path);
+            }
+        }
+    }
 }
 
 export function readPromptFile(folder: string, path: string, worktreePaths: (folder: string) => Promise<string[]>): Promise<string> {

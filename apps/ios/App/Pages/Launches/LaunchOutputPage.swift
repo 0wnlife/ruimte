@@ -19,7 +19,7 @@ struct LaunchOutputPage: View {
     init(store: ProjectLaunches, launchID: String) {
         self.store = store
         self.launchID = launchID
-        _deviceFinder = State(initialValue: LaunchDeviceFinder(client: store.client))
+        _deviceFinder = State(initialValue: LaunchDeviceFinder(client: store.client, project: store.projectID))
     }
 
     /// The command whose device Show device opens: the one of the launch whose output shows.
@@ -55,7 +55,7 @@ struct LaunchOutputPage: View {
         .mobileSheet(isPresented: $editing) { LaunchEditorSheet(store: store, launchID: launchID) }
         .navigationDestination(isPresented: $shownDevice.isPresent()) {
             if let device = shownDevice {
-                DeviceViewPage(client: store.client, reference: LaunchDevice.reference(device))
+                DeviceViewPage(client: store.client, reference: DeviceReference(device), project: store.projectID)
                     .navigationTitle(device.name)
                     .navigationBarTitleDisplayMode(.inline)
             }

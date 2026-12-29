@@ -12,7 +12,7 @@ export function storeWith(readers: Partial<ConstructorParameters<typeof ContextS
         chatPlans: async () => [],
         subagentItems: () => Promise.reject(new Error('No subagents in this test')),
         browserPage: async () => null,
-        devices: async () => [],
+        device: async () => null,
         drawingElements: async () => null,
         diagramDocument: async () => null,
         artifactReport: async () => null,

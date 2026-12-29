@@ -2,6 +2,7 @@ import {
     artifactOfReference,
     canvasContextSources,
     designOfChat,
+    deviceOf,
     isCanvasView,
     isDatabaseView,
     isDesignView,
@@ -71,7 +72,7 @@ function viewSource(view: ProjectView, folder: string | null): ContextSource | n
         case 'browser':
             return { id: view.id, kind: 'browser', title: view.name, text: view.url };
         case 'device':
-            return { id: view.id, kind: 'device', title: view.name, device: view.device };
+            return { id: view.id, kind: 'device', title: view.name, device: deviceOf(view) };
         case 'drawing':
         case 'diagram':
             return { id: view.id, kind: view.kind, title: view.name };

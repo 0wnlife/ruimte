@@ -34,12 +34,21 @@ describe('checkDevicePath', () => {
     });
 
     test('answers the real path, so a link swapped in later leads nowhere new', async () => {
-        expect(await checkDevicePath(project, 'alias.mp4', noWorktrees)).toBe(join(project, 'clip.mp4'));
+        const clip = join(project, 'clip.mp4');
+        expect(await checkDevicePath(project, 'alias.mp4', noWorktrees)).toEqual({ real: clip, shared: clip, inside: null });
     });
 
     test('takes a bundle whose links stay inside and refuses one with a link out of the project', async () => {
-        expect(await checkDevicePath(project, 'Good.app', noWorktrees)).toBe(join(project, 'Good.app'));
+        expect((await checkDevicePath(project, 'Good.app', noWorktrees)).real).toBe(join(project, 'Good.app'));
         await expect(checkDevicePath(project, 'Leaky.app', noWorktrees)).rejects.toMatchObject({ code: 'device-path-refused' });
+    });
+
+    test('names a file by the folder the project goes by, also when that is a link, since an environment shows it under that name', async () => {
+        const alias = join(root, 'alias');
+        await symlink(project, alias);
+
+        expect(await checkDevicePath(alias, 'clip.mp4', noWorktrees)).toMatchObject({ real: join(project, 'clip.mp4'), shared: join(alias, 'clip.mp4') });
+        expect(await checkDevicePath(outside, join(project, 'clip.mp4'), async () => [alias])).toMatchObject({ shared: join(alias, 'clip.mp4') });
     });
 });
 
@@ -85,11 +94,29 @@ describe('a folder that exists only inside an environment', () => {
         await expect(checkCwd(project, app.at('/etc'), noWorktrees)).rejects.toMatchObject({ code: 'cwd-outside-project' });
     });
 
-    test('gives a prompt file and the file of a node, and no file to a device', async () => {
+    test('gives a prompt file and the file of a node, and a device a file with the files to read it from', async () => {
         expect(await readPromptFile(project, `${FIX}/prompt.md`, noWorktrees)).toBe('do this');
         expect(await checkPath(project, `${FIX}/prompt.md`)).toBe(app.at(`${FIX}/prompt.md`));
         await expect(checkPath(project, app.at('/etc/secret'))).rejects.toMatchObject({ code: 'bad-path' });
-        await expect(checkDevicePath(project, app.at(`${FIX}/prompt.md`), noWorktrees)).rejects.toMatchObject({ code: 'device-path-refused' });
+
+        const handed = await checkDevicePath(project, `${FIX}/prompt.md`, noWorktrees);
+        expect([handed.real, handed.shared]).toEqual([app.at(`${FIX}/prompt.md`), app.at(`${FIX}/prompt.md`)]);
+        expect(new TextDecoder().decode(await handed.inside!.read(handed.real))).toBe('do this');
+        await expect(checkDevicePath(project, app.at('/etc/secret'), noWorktrees)).rejects.toMatchObject({ code: 'device-path-refused' });
+        await expect(checkDevicePath(project, twin.at(`${FIX}/prompt.md`), noWorktrees)).rejects.toMatchObject({ code: 'device-path-refused' });
+    });
+
+    test('hands a device a bundle whose links stay inside, and none with a link out of the project', async () => {
+        const link = `${FIX}/App.app/Frameworks/link`;
+        app.guest.seed({ [`${FIX}/App.app/Info.plist`]: '', [link]: '' });
+        let leadsTo = '/etc/secret';
+        const [realpath, names] = [app.guest.realpath.bind(app.guest), app.guest.names.bind(app.guest)];
+        app.guest.realpath = async (path) => (path === link ? leadsTo : await realpath(path));
+        app.guest.names = async (dir) => (await names(dir)).map((entry) => (`${dir}/${entry.name}` === link ? { ...entry, kind: 'symlink' as const } : entry));
+
+        await expect(checkDevicePath(project, `${FIX}/App.app`, noWorktrees)).rejects.toMatchObject({ code: 'device-path-refused' });
+        leadsTo = `${FIX}/App.app/Info.plist`;
+        expect((await checkDevicePath(project, `${FIX}/App.app`, noWorktrees)).real).toBe(app.at(`${FIX}/App.app`));
     });
 
     test('is refused at a start with why it cannot be reached, which is not that it is gone', async () => {

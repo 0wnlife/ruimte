@@ -38905,6 +38905,36 @@
           "input",
           "screenshot"
         ]
+      },
+      "inside": {
+        "type": "object",
+        "properties": {
+          "environment": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "projects": {
+            "minItems": 1,
+            "maxItems": 64,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        },
+        "required": [
+          "environment",
+          "title",
+          "projects"
+        ]
       }
     },
     "required": [
@@ -39734,6 +39764,36 @@
                 "input",
                 "screenshot"
               ]
+            },
+            "inside": {
+              "type": "object",
+              "properties": {
+                "environment": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "projects": {
+                  "minItems": 1,
+                  "maxItems": 64,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                }
+              },
+              "required": [
+                "environment",
+                "title",
+                "projects"
+              ]
             }
           },
           "required": [
@@ -39936,6 +39996,36 @@
           "stream",
           "input",
           "screenshot"
+        ]
+      },
+      "inside": {
+        "type": "object",
+        "properties": {
+          "environment": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "projects": {
+            "minItems": 1,
+            "maxItems": 64,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        },
+        "required": [
+          "environment",
+          "title",
+          "projects"
         ]
       },
       "streamId": {
@@ -40319,6 +40409,36 @@
           "stream",
           "input",
           "screenshot"
+        ]
+      },
+      "inside": {
+        "type": "object",
+        "properties": {
+          "environment": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "projects": {
+            "minItems": 1,
+            "maxItems": 64,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        },
+        "required": [
+          "environment",
+          "title",
+          "projects"
         ]
       }
     },
@@ -64957,6 +65077,55 @@
                 "name",
                 "runtime"
               ]
+            },
+            "deviceInside": {
+              "type": "object",
+              "properties": {
+                "environment": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "device": {
+                  "type": "object",
+                  "properties": {
+                    "platform": {
+                      "type": "string",
+                      "enum": [
+                        "ios",
+                        "android"
+                      ]
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "simulator",
+                        "physical"
+                      ]
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "runtime": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    }
+                  },
+                  "required": [
+                    "platform",
+                    "kind",
+                    "name",
+                    "runtime"
+                  ]
+                }
+              },
+              "required": [
+                "environment",
+                "device"
+              ]
             }
           },
           "required": [
@@ -69634,6 +69803,55 @@
                               "runtime"
                             ]
                           },
+                          "deviceInside": {
+                            "type": "object",
+                            "properties": {
+                              "environment": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              },
+                              "device": {
+                                "type": "object",
+                                "properties": {
+                                  "platform": {
+                                    "type": "string",
+                                    "enum": [
+                                      "ios",
+                                      "android"
+                                    ]
+                                  },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "simulator",
+                                      "physical"
+                                    ]
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
+                                  },
+                                  "runtime": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
+                                  }
+                                },
+                                "required": [
+                                  "platform",
+                                  "kind",
+                                  "name",
+                                  "runtime"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "environment",
+                              "device"
+                            ]
+                          },
                           "collapsed": {
                             "type": "boolean"
                           },
@@ -72145,6 +72363,55 @@
                         "kind",
                         "name",
                         "runtime"
+                      ]
+                    },
+                    "deviceInside": {
+                      "type": "object",
+                      "properties": {
+                        "environment": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 256
+                        },
+                        "device": {
+                          "type": "object",
+                          "properties": {
+                            "platform": {
+                              "type": "string",
+                              "enum": [
+                                "ios",
+                                "android"
+                              ]
+                            },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "simulator",
+                                "physical"
+                              ]
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 256
+                            },
+                            "runtime": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 256
+                            }
+                          },
+                          "required": [
+                            "platform",
+                            "kind",
+                            "name",
+                            "runtime"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "environment",
+                        "device"
                       ]
                     },
                     "iconImage": {
@@ -77523,6 +77790,55 @@
                               "runtime"
                             ]
                           },
+                          "deviceInside": {
+                            "type": "object",
+                            "properties": {
+                              "environment": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              },
+                              "device": {
+                                "type": "object",
+                                "properties": {
+                                  "platform": {
+                                    "type": "string",
+                                    "enum": [
+                                      "ios",
+                                      "android"
+                                    ]
+                                  },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "simulator",
+                                      "physical"
+                                    ]
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
+                                  },
+                                  "runtime": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
+                                  }
+                                },
+                                "required": [
+                                  "platform",
+                                  "kind",
+                                  "name",
+                                  "runtime"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "environment",
+                              "device"
+                            ]
+                          },
                           "collapsed": {
                             "type": "boolean"
                           },
@@ -80030,6 +80346,55 @@
                         "kind",
                         "name",
                         "runtime"
+                      ]
+                    },
+                    "deviceInside": {
+                      "type": "object",
+                      "properties": {
+                        "environment": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 256
+                        },
+                        "device": {
+                          "type": "object",
+                          "properties": {
+                            "platform": {
+                              "type": "string",
+                              "enum": [
+                                "ios",
+                                "android"
+                              ]
+                            },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "simulator",
+                                "physical"
+                              ]
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 256
+                            },
+                            "runtime": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 256
+                            }
+                          },
+                          "required": [
+                            "platform",
+                            "kind",
+                            "name",
+                            "runtime"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "environment",
+                        "device"
                       ]
                     },
                     "iconImage": {
@@ -116949,6 +117314,55 @@
                               "runtime"
                             ]
                           },
+                          "deviceInside": {
+                            "type": "object",
+                            "properties": {
+                              "environment": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              },
+                              "device": {
+                                "type": "object",
+                                "properties": {
+                                  "platform": {
+                                    "type": "string",
+                                    "enum": [
+                                      "ios",
+                                      "android"
+                                    ]
+                                  },
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "simulator",
+                                      "physical"
+                                    ]
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
+                                  },
+                                  "runtime": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
+                                  }
+                                },
+                                "required": [
+                                  "platform",
+                                  "kind",
+                                  "name",
+                                  "runtime"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "environment",
+                              "device"
+                            ]
+                          },
                           "collapsed": {
                             "type": "boolean"
                           },
@@ -119460,6 +119874,55 @@
                         "kind",
                         "name",
                         "runtime"
+                      ]
+                    },
+                    "deviceInside": {
+                      "type": "object",
+                      "properties": {
+                        "environment": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 256
+                        },
+                        "device": {
+                          "type": "object",
+                          "properties": {
+                            "platform": {
+                              "type": "string",
+                              "enum": [
+                                "ios",
+                                "android"
+                              ]
+                            },
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "simulator",
+                                "physical"
+                              ]
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 256
+                            },
+                            "runtime": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 256
+                            }
+                          },
+                          "required": [
+                            "platform",
+                            "kind",
+                            "name",
+                            "runtime"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "environment",
+                        "device"
                       ]
                     },
                     "iconImage": {

@@ -4,6 +4,7 @@
         "back": "Terug naar apparaten",
         "finding": "Apparaten zoeken…",
         "group": {
+            "inside": "{{group}} in {{environment}}",
             "androidDevices": "Android-apparaten",
             "androidEmulators": "Android-emulators",
             "iosDevices": "iOS-apparaten",

@@ -297,7 +297,7 @@ export async function wireAgents({
         now: () => clock.now(),
         extensionNode: (extension, type, data) => later.extensions().nodeText(extension, type, data),
         browserPage: (browserId) => later.devices().browserDriver.read(browserId),
-        devices: () => later.devices().devices.list(),
+        device: (targetId, reference, projectId) => later.devices().devices.find(reference, projectId ?? index().locate(targetId)?.projectId ?? null),
         chatPlans: (chatId) => plans.read(chatId),
         subagentItems: (chatId, toolUseId) => chats.subagentItems(chatId, toolUseId),
         drawingElements: (viewId) => later.projects().drawings.elementsOf(viewId),

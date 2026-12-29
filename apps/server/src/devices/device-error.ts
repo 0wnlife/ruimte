@@ -39,7 +39,8 @@ const DEVICE_ERROR_CODES = [
     'device-path-refused',
     'device-recording',
     'device-not-recording',
-    'device-must-be-shut-down'
+    'device-must-be-shut-down',
+    'device-environment-unavailable'
 ] as const;
 
 type DeviceErrorCode = (typeof DEVICE_ERROR_CODES)[number];
@@ -49,3 +50,15 @@ export function isDeviceErrorCode(code: string): code is DeviceErrorCode {
 }
 
 export class DeviceError extends CodedError<DeviceErrorCode> {}
+
+/* Any failure of a backend or a source, in the words and codes a client knows. */
+export function deviceErrorOf(error: unknown): DeviceError {
+    if (error instanceof DeviceError) {
+        return error;
+    }
+    // The capture helper names its own failures; a code from anywhere else is not one a client knows.
+    if (error instanceof Error && 'code' in error && typeof error.code === 'string' && isDeviceErrorCode(error.code)) {
+        return new DeviceError(error.code, error.message);
+    }
+    return new DeviceError('device-helper-failed', error instanceof Error ? error.message : 'The device capture helper failed');
+}

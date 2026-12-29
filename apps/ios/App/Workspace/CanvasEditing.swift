@@ -439,8 +439,8 @@ enum CanvasEditing {
         // ProjectNodeSchema fields are placed explicitly; newer fields travel as extras, as in withNodeAsView.
         let known: Set<String> = [
             "id", "kind", "title", "titleSource", "x", "y", "w", "h", "accent", "cwd", "command", "resume",
-            "provider", "account", "providerFixed", "runtimeMode", "url", "browserOwner", "device", "collapsed",
-            "memberIds", "expandedHeight", "worktree", "body", "color", "viewId", "path", "raw", "machine",
+            "provider", "account", "providerFixed", "runtimeMode", "url", "browserOwner", "device", "deviceInside",
+            "collapsed", "memberIds", "expandedHeight", "worktree", "body", "color", "viewId", "path", "raw", "machine",
         ]
         let carried = (node.objectValue ?? [:]).filter { !known.contains($0.key) }
         var view: JSONValue = .object([
@@ -456,7 +456,7 @@ enum CanvasEditing {
             view = view.setting("url", node["url"] ?? .string(""))
                 .setting("browserOwner", node["browserOwner"])
         case "device":
-            view = view.setting("device", node["device"])
+            view = view.setting("device", node["device"]).setting("deviceInside", node["deviceInside"])
         default:
             var metadata = carried
             for key in [

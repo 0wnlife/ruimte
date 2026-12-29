@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { deviceReferenceOf, type ProjectView } from '@ruimte/contracts';
+import { deviceReferenceOf, storedDeviceOf, type ProjectView } from '@ruimte/contracts';
 import { act } from 'react';
 import { useEndpoints } from '@/state/endpoints';
 import { useToasts } from '@/state/toasts';
@@ -7,7 +7,7 @@ import { clickOn, mount, until, type Mounted } from '../../testing/dom';
 import { buttonWithText } from '../../testing/dom-helpers';
 import { answerDevices, FAKE_SIMULATOR, type FakeDevices } from '../../testing/fake-devices';
 import { FakeMachine } from '../../testing/fake-machine';
-import { openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
+import { FAKE_PROJECT, openFakeWorkspace, type FakeWorkspace } from '../../testing/fake-workspace';
 
 const PHONE: ProjectView = { kind: 'device', id: 'phone', name: FAKE_SIMULATOR.name, device: deviceReferenceOf(FAKE_SIMULATOR) };
 
@@ -115,5 +115,40 @@ describe('a device view', () => {
         expect(sent.at(0)?.payload).toMatchObject({ input: { kind, phase: 'down' } });
         expect(sent.at(-2)?.payload).toMatchObject({ input: { kind, phase: 'up' } });
         expect(sent.at(-1)?.type).toBe('device.detach');
+    });
+});
+
+describe('a view of a device inside an environment', () => {
+    const inside = { environment: 'dev', title: 'Dev box', projects: [FAKE_PROJECT.projectId] };
+    const INSIDE_ID = 'inside-0123456789ab:phone';
+
+    beforeEach(async () => {
+        const view: ProjectView = {
+            kind: 'device',
+            id: 'phone',
+            name: FAKE_SIMULATOR.name,
+            ...storedDeviceOf(deviceReferenceOf({ ...FAKE_SIMULATOR, inside }))
+        };
+        await page.unmount();
+        workspace.close();
+        machine.sent.length = 0;
+        workspace = await openFakeWorkspace(machine, { views: [view] }, { activeViewId: view.id, views: {} });
+        page = mount();
+        await page.renderApp();
+    });
+
+    test('never opens the one of the machine or of another project with the same name, and opens its own once that is there', async () => {
+        await until(() => machine.requests('device.list').length > 0);
+        const elsewhere = { ...FAKE_SIMULATOR, deviceId: 'inside-ba9876543210:phone', inside: { ...inside, projects: ['project-borealis'] } };
+        machine.answer('device.list', () => ({ devices: [FAKE_SIMULATOR, elsewhere] }));
+        await act(async () => machine.emit('device.changed', {}));
+        expect(machine.requests('device.open')).toEqual([]);
+
+        machine.answer('device.list', () => ({
+            devices: [FAKE_SIMULATOR, elsewhere, { ...FAKE_SIMULATOR, deviceId: INSIDE_ID, backendId: 'simctl-inside-0123456789ab', inside }]
+        }));
+        await act(async () => machine.emit('device.changed', {}));
+        await until(() => machine.requests('device.open').length > 0);
+        expect(machine.requests('device.open')[0]).toMatchObject({ deviceId: INSIDE_ID });
     });
 });

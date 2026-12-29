@@ -1,7 +1,7 @@
 import { CodedError } from '@adecore/agents';
 import { renderTranscript } from '@adecore/agents/context';
 import { planToMarkdown, renderPlanText } from '@adecore/plan';
-import type { ChatItem, ContextSource, DeviceInfo, DiagramDocument, DrawingElement, Plan, ProjectCanvasView } from '@ruimte/contracts';
+import type { ChatItem, ContextSource, DeviceInfo, DeviceReference, DiagramDocument, DrawingElement, Plan, ProjectCanvasView } from '@ruimte/contracts';
 import type { PageReading } from '../browser/drive.ts';
 import type { ContextReading } from '../context/agent-host.ts';
 import { errorText } from '../error-text.ts';
@@ -71,8 +71,8 @@ interface ContextReaders {
     chat(chatId: string): ChatReading | null | Promise<ChatReading | null>;
     /* The page under a browser node wherever it is open, here or in a client holding it; null when nobody has it open. */
     browserPage(browserId: string): Promise<PageReading | null>;
-    /* The devices this machine has right now, for looking up what a device node points at. */
-    devices(): Promise<DeviceInfo[]>;
+    /* The device a device node points at among those there are right now, as the project of the node reaches them; null when there is none. */
+    device(targetId: string, reference: DeviceReference, projectId?: string): Promise<DeviceInfo | null>;
     /* The plans a chat keeps, oldest first. */
     chatPlans(chatId: string): Promise<Plan[]>;
     /* The whole conversation of one subagent of a chat; throws when the CLI kept none for it. */
@@ -150,13 +150,13 @@ export class ContextStore {
                 if (!source.device) {
                     return null;
                 }
-                const devices = await this.readers.devices().catch((e: unknown) => {
+                const device = await this.readers.device(targetId, source.device, projectId).catch((e: unknown) => {
                     console.error('The devices of this machine could not be read for a device node:', errorText(e));
 
                     return { unreadable: errorText(e) };
                 });
 
-                return asReading(renderDevice(source.device, devices));
+                return asReading(renderDevice(source.device, device));
             }
             case 'drawing': {
                 const elements = await this.readers.drawingElements(source.id);

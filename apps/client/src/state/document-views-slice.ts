@@ -5,6 +5,7 @@ import {
     withDuplicatedView,
     isPathBelow,
     resolveStoredPath,
+    storedDeviceOf,
     storedPathOf,
     withMovedView,
     withRenamedView,
@@ -160,7 +161,7 @@ export function createDocumentViewsSlice({
                               url: request.url,
                               ...(request.browserOwner ? { browserOwner: request.browserOwner } : {})
                           }
-                        : { kind: 'device', id, name: request.name, device: request.device }
+                        : { kind: 'device', id, name: request.name, ...storedDeviceOf(request.device) }
                     : request.kind === 'design'
                       ? { kind: 'design', id, name: request.name, node: request.node, path: request.path }
                       : { kind: request.kind, id, name: request.name, node: request.node },

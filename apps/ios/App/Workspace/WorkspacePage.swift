@@ -895,7 +895,7 @@ struct ProjectItemPage: View {
         case "device":
             DeviceViewPage(
                 client: workspace.client, reference: workspace.storedView(current.id)?.deviceReference,
-                subtitle: shownSubtitle)
+                project: workspace.projectID, subtitle: shownSubtitle)
         case "file":
             FileContentPage(
                 client: workspace.client, path: MachinePath.resolve(current.path ?? "", in: workspace.folder),

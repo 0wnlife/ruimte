@@ -1,4 +1,5 @@
 import type { ContextSource } from './context.ts';
+import { deviceOf } from './device.ts';
 import { groupMemberIds } from './node-defaults.ts';
 import {
     designNodeChats,
@@ -75,7 +76,7 @@ export function sourceOf(node: ProjectNode | undefined, text: ProjectText | unde
     }
     if (node.kind === 'device' && node.device) {
         // What the node points at, never what it is: the daemon looks the device up at the moment of reading.
-        return { id: node.id, kind: 'device', title: node.title, device: node.device };
+        return { id: node.id, kind: 'device', title: node.title, device: deviceOf(node) };
     }
     return null;
 }

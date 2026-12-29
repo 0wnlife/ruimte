@@ -164,7 +164,13 @@ export async function wireDaemon({ runtime, launcher, seams, shutdown }: WireInp
             environments.environments
         )
     );
-    const devices = provide('devices', wireDevices(runtime, computer, stores.lifecycle, machine.machineHome, seams));
+    const devices = provide(
+        'devices',
+        wireDevices(runtime, computer, stores.lifecycle, machine.machineHome, seams, {
+            environments: environments.environments,
+            projects: projects.store
+        })
+    );
     const usage = provide('usage', await wireUsage(config, providers, agents, projects.store, stores, seams));
     const processes = provide(
         'processes',

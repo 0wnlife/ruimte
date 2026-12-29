@@ -28,7 +28,8 @@ function peerNodeOf(node: CanvasNode): PeerNode | null {
         ...(node.providerFixed === undefined ? {} : { providerFixed: node.providerFixed }),
         ...(node.runtimeMode === undefined ? {} : { runtimeMode: node.runtimeMode }),
         ...(node.accent === undefined ? {} : { accent: node.accent }),
-        ...(node.device === undefined ? {} : { device: node.device })
+        ...(node.device === undefined ? {} : { device: node.device }),
+        ...(node.deviceInside === undefined ? {} : { deviceInside: node.deviceInside })
     };
 }
 
