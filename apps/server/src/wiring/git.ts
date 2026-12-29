@@ -140,6 +140,7 @@ export function wireGit(
         'repos',
         'repoList',
         'listedAndMade',
+        'madeForProject',
         'agentWorktrees',
         'list',
         'checkoutOf',

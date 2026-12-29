@@ -489,7 +489,7 @@ export async function planDeleteInside(place: InsidePlace, path: string): Promis
     if (!exists) {
         throw new InsideFileError('not-found', 'That path is not there');
     }
-    if ((await realRootsOf(place)).includes(real)) {
+    if (root === real || (await realRootsOf(place)).includes(real)) {
         throw new InsideFileError('project-root', 'A project folder is removed by closing the project, not from here');
     }
     if (await guarded(() => holdsWorktree(place.fs, root, real))) {
@@ -507,7 +507,7 @@ export async function planRenameInside(place: InsidePlace, path: string, to: str
     if (!source.exists) {
         throw new InsideFileError('not-found', `${shownPath(path)} is not there`);
     }
-    if ((await realRootsOf(place)).includes(source.real)) {
+    if (source.root === source.real || (await realRootsOf(place)).includes(source.real)) {
         throw new InsideFileError('project-root', 'A project folder is moved outside Ruimte, not from here');
     }
     if (await guarded(() => holdsWorktree(place.fs, source.root, source.real))) {

@@ -2,7 +2,9 @@ import { LANGUAGE_ERROR_CODES, type LanguageServerId, type LanguageServerStatus 
 import { isUnanswered } from '../disk/fs-error.ts';
 import { errorText } from '../error-text.ts';
 import { customProfile, runsFor, type CustomLanguageServers } from './custom.ts';
+import { filesOfEdits } from './edit-files.ts';
 import { InsidePrograms, type ProgramStanding } from './inside-programs.ts';
+import { INSIDE_PATTERNS } from './inside-session.ts';
 import { InsideStubs, type InsidePhpPaths } from './inside-stubs.ts';
 import {
     catalogPrograms,
@@ -83,6 +85,8 @@ class InsideServerPlace implements ServerPlace {
     readonly folder: string;
     readonly files: LinkedFiles;
     readonly home: InsideHome;
+    readonly runsInstalls = false;
+    readonly readsOutside = false;
     // Vue's pair leans on a TypeScript SDK in the install on the machine, so inside its scripts stay with TypeScript.
     readonly runsVue = false;
     private readonly deps: InsideServersDeps;
@@ -150,6 +154,7 @@ class InsideServerPlace implements ServerPlace {
                 return exec.spawn(spec);
             },
             ...this.deps.start,
+            patterns: INSIDE_PATTERNS,
             files: this.files,
             reportsExits: false,
             // The TypeScript of the install is on the machine; inside, the server brings its own.
@@ -183,6 +188,32 @@ class InsideServerPlace implements ServerPlace {
         return !isCatalogKind(kind) && this.deps.custom.get(kind) === undefined ? null : this.downStatus(kind, server);
     }
 
+    missingInside(kind: LanguageServerId, server: LanguageServer | undefined): string | undefined {
+        return this.downStatus(kind, server)?.message ?? server?.message;
+    }
+
+    /*
+     * A server inside, or whatever put itself in its place, names files a process beside it controls. Its edits keep to its own
+     * project whole: one file elsewhere, also behind a link made there, leaves out all of the edit.
+     */
+    async editRefusals(edits: readonly unknown[]): Promise<(string | null)[]> {
+        const files = filesOfEdits(edits);
+        const together = new Set(files.flatMap((found) => ('paths' in found ? found.paths : [])));
+        const allMay = together.size === 0 || (await this.changeRefusal([...together])) === null;
+        const refusals: (string | null)[] = [];
+
+        for (const found of files) {
+            refusals.push('refusal' in found ? found.refusal : allMay ? null : await this.changeRefusal([...new Set(found.paths)]));
+        }
+
+        return refusals;
+    }
+
+    // A link inside may lead elsewhere there than the same link does on this machine, so a client is given its end.
+    shownPath(path: string): Promise<string | null> {
+        return this.realPathOf(path);
+    }
+
     async sqlSettings(): Promise<ProjectSqlSettings | null> {
         const settings = (await this.deps.sqlSettings?.(this.projectId)) ?? null;
         const { files } = this;
@@ -208,6 +239,14 @@ class InsideServerPlace implements ServerPlace {
      * environment shows is read, and none of the machine's own state.
      */
     async readText(path: string): Promise<string | null> {
+        const real = await this.realPathOf(path);
+
+        // Read inside as well, where a link that leads elsewhere by now still opens nothing its maker could not.
+        return real === null ? null : await this.files.read(real);
+    }
+
+    /* Where a path a server named really leads inside; null for nowhere the environment shows, or into the machine's own state. */
+    private async realPathOf(path: string): Promise<string | null> {
         const { machineHome } = this.deps;
 
         try {
@@ -216,8 +255,7 @@ class InsideServerPlace implements ServerPlace {
 
             await machineHome.refuse(real);
 
-            // Read inside as well, where a link that leads elsewhere by now still opens nothing its maker could not.
-            return await this.files.read(real);
+            return real;
         } catch (error) {
             // Not being able to ask is no answer about the file.
             if (isUnavailable(error)) {
@@ -228,6 +266,14 @@ class InsideServerPlace implements ServerPlace {
             }
 
             return null;
+        }
+    }
+
+    private async changeRefusal(paths: readonly string[]): Promise<string | null> {
+        try {
+            return await this.deps.inside.changeRefusal(this.projectId, paths);
+        } catch (error) {
+            throw new LanguageError(LANGUAGE_ERROR_CODES.unavailable, errorText(error));
         }
     }
 

@@ -6,6 +6,7 @@ import type { GitRepo, GitReposResult, UncopiedFile, Worktree, WorktreeWork } fr
 import { homeFolder } from '@ruimte/service/home';
 import { ClientSinks } from '../client-sinks.ts';
 import { isHidden, orAbsent } from '../disk/fs-error.ts';
+import { isInside } from '../disk/paths.ts';
 import type { PlaceKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
 import type { SessionSink } from '../wire.ts';
@@ -391,6 +392,36 @@ export class Worktrees {
         }
 
         return { listed: [...listed], made: [...made] };
+    }
+
+    /*
+     * The worktrees git lists for the repositories of a folder that were made for one project. One made without a project
+     * belongs to the folder its repository is in, so it counts only while that repository lies in this folder. A folder git
+     * calls no repository has none, which only ever keeps a change out; a git that failed otherwise throws.
+     */
+    async madeForProject(folder: string, projectId: string): Promise<string[]> {
+        const { path } = currentGit().fs;
+        const found = await this.repos(folder);
+        const lists = await Promise.all(
+            (found.length === 0 ? [folder] : found.map((repo) => repo.path)).map(async (repo) => {
+                try {
+                    const { main, entries } = await this.read(repo);
+                    const records = await this.registerOf(main).read();
+                    const isOwn = (record: WorktreeRecord | undefined): boolean =>
+                        record !== undefined && (record.projectId === projectId || (record.projectId === undefined && isInside(path, folder, main)));
+
+                    return entries.map((entry) => entry.path).filter((listed) => isOwn(records.get(listed)));
+                } catch (error) {
+                    if (error instanceof GitError && error.code === 'not-a-repo') {
+                        return [];
+                    }
+
+                    throw error;
+                }
+            })
+        );
+
+        return [...new Set(lists.flat())];
     }
 
     /*

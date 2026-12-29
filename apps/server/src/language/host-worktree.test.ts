@@ -116,6 +116,7 @@ function worktreeRig(
         inside: {
             homeOf: (projectId) => (options.linked === false ? null : { key: projectKey(projectId), environment: 'ext/box', title: 'Box' }),
             fsOf,
+            changeRefusal: async () => null,
             agentWorktrees: async (projectId, folder) => {
                 fsOf(projectId);
 

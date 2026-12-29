@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 import { FakeWatch } from '@adecore/agents/testing';
@@ -69,6 +69,8 @@ let inside: InsidePlaces;
 let dispatcher: Dispatcher;
 let events: SessionEvent[];
 let holders: string[];
+/* The worktrees of the project git lists on the machine. */
+let worktrees: string[];
 let machineFolder: string;
 
 function makeGuest(ripgrep: boolean, roots?: readonly string[]): FakeProjectFs {
@@ -77,10 +79,17 @@ function makeGuest(ripgrep: boolean, roots?: readonly string[]): FakeProjectFs {
     return made;
 }
 
+/* What the environment shows of the machine, when it is not the folder of the project alone. */
+let mounts: { host: string; inside: string }[] | null = null;
+
+function setUpMount(shown: { host: string; inside: string }[]): void {
+    mounts = shown;
+}
+
 function mounted(projectId: string): MountedFs {
     return new MountedFs(projectId === 'app' ? guest : twin, {
         life: 1,
-        paths: new PathMap(projectKey(projectId), [{ host: machineFolder, inside: '/workspaces/app' }]),
+        paths: new PathMap(projectKey(projectId), mounts ?? [{ host: machineFolder, inside: '/workspaces/app' }]),
         title: 'Box'
     });
 }
@@ -101,8 +110,10 @@ function setUp(
     });
     twin = makeGuest(ripgrep).seed({ [`${INSIDE}/README.md`]: 'of the other project' });
     holders = ['client'];
+    worktrees = [];
     events = [];
     refusal = null;
+    mounts = null;
 
     const machineHome = new MachineHome(join(machineFolder, 'home'));
 
@@ -116,6 +127,7 @@ function setUp(
         folderOf: () => machineFolder,
         projectOfFolder: (folder) => (folder === machineFolder ? 'app' : null),
         holdersOf: () => holders,
+        worktreesOf: async () => worktrees,
         home: machineHome
     });
 
@@ -868,6 +880,133 @@ describe('a folder that exists only inside an environment', () => {
             });
 
             expect(heard).toMatchObject([{ code: 'environment-not-ready' }, { code: 'ended' }, { code: 'not-held' }]);
+        });
+    });
+
+    describe('a request that carries out an edit of a server inside', () => {
+        // Another project the same client has open, on the machine alone.
+        let other: string;
+        const shown = '/workspaces/app';
+        const here = (path: string): string => join(machineFolder, path);
+
+        beforeEach(async () => {
+            other = `${machineFolder}-other`;
+            await mkdir(other);
+            await writeFile(join(other, 'a.ts'), 'theirs');
+            setUp(true, NO_LANGUAGE_SERVERS, [machineFolder, other], [shown, dirname(INSIDE)]);
+            guest.seed({ [`${shown}/src/a.ts`]: 'ours', [`${shown}/src/b.ts`]: 'b' });
+            await mkdir(here('src'));
+            await writeFile(here('src/a.ts'), 'ours');
+            // A process inside put a link in the project, which the machine would follow to the other one.
+            await symlink(other, here('led'), 'junction');
+            guest.link(`${shown}/led`, '/elsewhere');
+        });
+
+        afterEach(async () => {
+            await rm(other, { recursive: true, force: true });
+        });
+
+        const mtimeOf = async (path: string): Promise<number> => Math.round((await stat(path)).mtimeMs);
+        const save = async (path: string, text: string, edit: { editOf?: string }, meanwhile = async (): Promise<void> => {}): Promise<ServerFrame> => {
+            const expectedMtime = await mtimeOf(path);
+            const started = (await ask('fs.writeStart', { path, size: text.length, expectedMtime, ...edit })) as { ok: boolean; result: { uploadId: string } };
+
+            if (!started.ok) {
+                return started as unknown as ServerFrame;
+            }
+            const { uploadId } = started.result;
+
+            await ask('fs.writePiece', { uploadId, offset: 0, data: Buffer.from(text).toString('base64') });
+            await meanwhile();
+
+            return await ask('fs.writeCommit', { uploadId });
+        };
+
+        test('never reaches another project through a link, also one that comes between the start of an upload and its end', async () => {
+            const path = here('led/a.ts');
+            const expectedMtime = await mtimeOf(path);
+            const edit = { projectId: 'app', edits: false };
+            const refused = [
+                await ask('fs.read', { path, editOf: 'app' }),
+                await ask('fs.write', { path, text: 'mine', expectedMtime, editOf: 'app' }),
+                await save(path, 'mine', { editOf: 'app' }),
+                await ask('fs.create', { path: here('led/new.ts'), kind: 'file', text: 'mine', ...edit }),
+                await ask('fs.create', { path, kind: 'file', text: 'mine', overwrite: true, ...edit }),
+                await ask('fs.rename', { path: here('src/a.ts'), to: here('led/b.ts'), ...edit }),
+                await ask('fs.rename', { path, to: here('src/c.ts'), ...edit }),
+                await ask('fs.delete', { path, ...edit }),
+                await save(here('src/a.ts'), 'mine', { editOf: 'app' }, async () => {
+                    await rm(here('src'), { recursive: true });
+                    await symlink(other, here('src'), 'junction');
+                    await guest.deleteTree(`${shown}/src`);
+                    guest.link(`${shown}/src`, '/elsewhere');
+                })
+            ];
+
+            // Never `stale`, which would say the other file was looked at.
+            expect(refused.map((frame) => (frame as { error?: { code: string } }).error?.code)).toEqual(refused.map(() => 'outside-project'));
+            expect(await readdir(other)).toEqual(['a.ts']);
+            expect(await readFile(join(other, 'a.ts'), 'utf8')).toBe('theirs');
+            // The person's own save goes by the path, as it does for every file of a folder this machine has.
+            expect(await ask('fs.write', { path, text: 'typed', expectedMtime })).toMatchObject({ ok: true });
+            expect(await readFile(join(other, 'a.ts'), 'utf8')).toBe('typed');
+        });
+
+        test("goes through the project's files inside, and is refused while the environment is stopped, which no own save is", async () => {
+            const path = here('src/a.ts');
+            const read = (await ask('fs.read', { path, editOf: 'app' })) as { result: { text: string; mtime: number } };
+
+            expect(read.result.text).toBe('ours');
+            expect(await ask('fs.write', { path, text: 'mine', expectedMtime: read.result.mtime, editOf: 'app' })).toMatchObject({ ok: true });
+            expect(await ask('fs.create', { path: here('src/new.ts'), kind: 'file', text: 'n', projectId: 'app', edits: false })).toMatchObject({ ok: true });
+            expect(await ask('fs.rename', { path: here('src/b.ts'), to: here('src/c.ts'), projectId: 'app', edits: false })).toMatchObject({ ok: true });
+            expect([guest.text(`${shown}/src/a.ts`), guest.text(`${shown}/src/new.ts`), guest.text(`${shown}/src/c.ts`)]).toEqual(['mine', 'n', 'b']);
+
+            refusal = 'the box is stopped';
+            const stopped = { ok: false, error: { code: 'environment-not-ready' } };
+            const expectedMtime = await mtimeOf(path);
+
+            expect(await ask('fs.write', { path, text: 'again', expectedMtime, editOf: 'app' })).toMatchObject(stopped);
+            expect(await save(path, 'again', { editOf: 'app' })).toMatchObject(stopped);
+            expect(await ask('fs.delete', { path, projectId: 'app', edits: false })).toMatchObject(stopped);
+            expect(await ask('fs.write', { path, text: 'typed', expectedMtime })).toMatchObject({ ok: true });
+            expect(await save(path, 'typed in pieces', {})).toMatchObject({ ok: true });
+            expect(await readFile(path, 'utf8')).toBe('typed in pieces');
+        });
+
+        test('needs the project of the edit to be open in the client', async () => {
+            holders = [];
+
+            expect(await ask('fs.read', { path: here('src/a.ts'), editOf: 'app' })).toMatchObject({ ok: false, error: { code: 'not-held' } });
+        });
+
+        test("reaches the project's worktrees on this machine that the environment shows, and no other folder beside them", async () => {
+            const tree = here('trees/mine');
+            const edit = { projectId: 'app', edits: false };
+
+            guest = makeGuest(true).seed({
+                [`${shown}/trees/mine/a.ts`]: 'a',
+                [`${shown}/trees/other/a.ts`]: 'a',
+                [`${shown}/src/a.ts`]: 'ours',
+                '/elsewhere/a.ts': 'of another project'
+            });
+            guest.link(`${shown}/trees/swapped`, '/elsewhere');
+            setUpMount([
+                { host: join(other, 'shown'), inside: `${shown}/trees` },
+                { host: here('src'), inside: `${shown}/src` }
+            ]);
+            const theirs = (name: string): string => join(other, 'shown', name);
+
+            expect(tree).not.toBe(theirs('mine'));
+            expect(await ask('fs.create', { path: join(theirs('mine'), 'b.ts'), kind: 'file', ...edit })).toMatchObject({ ok: false });
+            worktrees = [theirs('mine'), theirs('other'), theirs('swapped'), join(other, 'not-shown')];
+            expect(await ask('fs.create', { path: join(theirs('mine'), 'b.ts'), kind: 'file', within: theirs('mine'), ...edit })).toMatchObject({ ok: true });
+            expect(await ask('fs.create', { path: join(theirs('swapped'), 'b.ts'), kind: 'file', ...edit })).toMatchObject({ ok: false });
+            expect(await ask('fs.create', { path: join(theirs('beside'), 'b.ts'), kind: 'file', ...edit })).toMatchObject({ ok: false });
+            expect(await ask('fs.delete', { path: theirs('mine'), ...edit })).toMatchObject({ ok: false });
+            expect(await ask('fs.rename', { path: theirs('mine'), to: join(theirs('other'), 'moved'), ...edit })).toMatchObject({ ok: false });
+            expect(guest.exists(`${shown}/trees/mine/b.ts`)).toBe(true);
+            expect(guest.exists('/elsewhere/b.ts')).toBe(false);
         });
     });
 

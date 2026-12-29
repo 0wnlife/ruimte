@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { LspTransport } from '@adecore/lsp';
 import { ProjectFsError } from '../disk/fs-error.ts';
+import { NO_FILE } from './inside-glob.ts';
 import { mappedTransport } from './inside-paths.ts';
 
 const APP = '/Users/me/my app';
@@ -197,10 +198,10 @@ describe('the messages of a server inside for a folder of the machine', () => {
             }
         });
 
-        expect(say(registering('a', '/workspace/**/**/**/*.ts', '**/*a*a*a*a*a*', { baseUri: 'file:///workspace', pattern: '**/**/x' }))).toEqual(
-            registering('a', `${APP}/**/*.ts`, '', { baseUri: 'file:///Users/me/my%20app', pattern: '**/x' })
+        expect(say(registering('a', '/workspace/**/*.ts', 'a'.repeat(1_001), { baseUri: 'file:///workspace', pattern: '**/x' }))).toEqual(
+            registering('a', `${APP}/**/*.ts`, NO_FILE, { baseUri: 'file:///Users/me/my%20app', pattern: '**/x' })
         );
-        expect(dropped).toEqual([expect.stringContaining('more than 5 wildcards')]);
+        expect(dropped).toEqual([expect.stringContaining('more than 1000')]);
     });
 
     it('names the folder an absolute watch pattern starts with by its path here, and leaves a relative one', () => {

@@ -149,6 +149,7 @@ describe.skipIf(process.platform === 'win32' || Bun.which('node') === null)('a l
             machineHome: { refuse: async () => undefined },
             watch: { seams: new FakeWatch() },
             inside: environmentLanguage({
+                changeRefusal: async () => null,
                 place: (start) => linked.place(start),
                 processIn: (placement, id) => linked.processIn(placement, id),
                 homeOf: (id) => {

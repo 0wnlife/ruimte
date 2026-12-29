@@ -69,6 +69,7 @@ export function wireEnvironments(
         folderOf: (projectId) => later.projects().store.index.folderOf(projectId),
         projectOfFolder: (folder) => later.projects().store.index.projectOfFolder(folder),
         holdersOf: (projectId) => later.projects().store.holdersOf(projectId),
+        worktreesOf: (projectId, folder) => later.git().worktrees.madeForProject(folder, projectId),
         home: new MachineHome(home)
     });
 

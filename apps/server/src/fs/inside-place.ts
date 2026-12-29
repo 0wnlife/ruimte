@@ -21,6 +21,11 @@ export interface InsidePlace {
     fs: ProjectFs;
     /* The folders a change may land in: where the worktrees of the project go inside. */
     roots: readonly string[];
+    /*
+     * The worktrees of the project that lie on this machine and that its environment shows, a change may land in as well.
+     * Asked only for a path in none of the roots, since git has to list them.
+     */
+    shownWorktrees(): Promise<readonly string[]>;
     /* What a read may land in besides, past a link: the project's own folder, which a client that holds it reads anyway. */
     folder: string;
     /* The one folder a request keeps to besides, with its links resolved; null for a request that names none. */
@@ -39,6 +44,8 @@ export interface InsidePlacesDeps {
     folderOf(projectId: string): string | null;
     projectOfFolder(folder: string): string | null;
     holdersOf(projectId: string): readonly string[];
+    /* The worktrees git lists for the project in its folder that Ruimte made for it, wherever they are. */
+    worktreesOf(projectId: string, folder: string): Promise<readonly string[]>;
     home: InsidePlace['home'];
 }
 
@@ -70,8 +77,10 @@ export interface InsidePlaces {
     /*
      * The whole of a project whose work runs inside, for a change a program of there names, such as the edit of a language
      * server: its own folder besides its worktrees, all reached inside. A link made there then leads no further than its
-     * maker reaches, also one that changes after it was judged. Null for a project that runs on the machine; held as above.
+     * maker reaches, also one that changes after it was judged. Null for a project that runs on the machine.
      */
+    wholePlaceOf(projectId: string): Promise<InsidePlace | null>;
+    /* The same for a client, held as above. */
     projectPlaceOf(clientId: string, projectId: string, within?: string): Promise<InsidePlace | null>;
     /* What a path stands for that a process of the project in `folder` names. */
     nameOf(folder: string, path: string): NamedPath;
@@ -79,7 +88,7 @@ export interface InsidePlaces {
     rootsOf(folder: string): readonly string[];
 }
 
-export function insidePlaces({ work, folderOf, projectOfFolder, holdersOf, home }: InsidePlacesDeps): InsidePlaces {
+export function insidePlaces({ work, folderOf, projectOfFolder, holdersOf, worktreesOf, home }: InsidePlacesDeps): InsidePlaces {
     const rootsOf = (projectId: string): readonly string[] => work.worktreeFoldersOf(projectId);
     const heldBy = async (clientId: string, place: InsidePlace, within?: string): Promise<InsidePlace> => {
         if (!holdersOf(place.projectId).includes(clientId)) {
@@ -108,7 +117,38 @@ export function insidePlaces({ work, folderOf, projectOfFolder, holdersOf, home 
             throw new InsideError('environment-not-ready', lookup.reason);
         }
 
-        return { projectId, fs: lookup.fs, roots: rootsOf(projectId), folder, within: null, home };
+        return { projectId, fs: lookup.fs, roots: rootsOf(projectId), shownWorktrees: async () => [], folder, within: null, home };
+    };
+    const wholePlaceOf = async (projectId: string): Promise<InsidePlace | null> => {
+        const lookup = await work.of(projectId);
+
+        if (lookup.kind === 'not-ready') {
+            throw new InsideError('environment-not-ready', lookup.reason);
+        }
+
+        const { fs } = lookup;
+
+        if (fs.place.kind === 'machine') {
+            return null;
+        }
+
+        const folder = folderOf(projectId);
+
+        if (folder === null) {
+            throw new InsideError('project-not-found', 'This machine does not know that project');
+        }
+
+        let listed: Promise<readonly string[]> | undefined;
+
+        return {
+            projectId,
+            fs,
+            roots: [folder, ...rootsOf(projectId)],
+            shownWorktrees: () => (listed ??= worktreesOf(projectId, folder).then((worktrees) => shownOf(fs, worktrees))),
+            folder,
+            within: null,
+            home
+        };
     };
 
     return {
@@ -124,23 +164,11 @@ export function insidePlaces({ work, folderOf, projectOfFolder, holdersOf, home 
 
             return place === null ? null : await heldBy(clientId, place, within);
         },
+        wholePlaceOf,
         projectPlaceOf: async (clientId, projectId, within) => {
-            const lookup = await work.of(projectId);
+            const place = await wholePlaceOf(projectId);
 
-            if (lookup.kind === 'not-ready') {
-                throw new InsideError('environment-not-ready', lookup.reason);
-            }
-            if (lookup.fs.place.kind === 'machine') {
-                return null;
-            }
-
-            const folder = folderOf(projectId);
-
-            if (folder === null) {
-                throw new InsideError('project-not-found', 'This machine does not know that project');
-            }
-
-            return await heldBy(clientId, { projectId, fs: lookup.fs, roots: [folder, ...rootsOf(projectId)], folder, within: null, home }, within);
+            return place === null ? null : await heldBy(clientId, place, within);
         },
         nameOf: (folder, path) => {
             const projectId = projectOfFolder(folder);
@@ -163,6 +191,28 @@ export function insidePlaces({ work, folderOf, projectOfFolder, holdersOf, home 
             return projectId === null ? [] : rootsOf(projectId);
         }
     };
+}
+
+/*
+ * Which of these worktrees of the machine an environment shows, by their own paths and never by where those lead: whatever
+ * runs inside can put a link in the place of a worktree, and would then choose what counts as the project. A change is
+ * judged by its real path, so one through such a link lies in none of them.
+ */
+function shownOf(fs: ProjectFs, worktrees: readonly string[]): string[] {
+    return worktrees.flatMap((worktree) => (readInsideOnly(worktree) === null ? (shownAs(fs, worktree) ?? []) : []));
+}
+
+/* The name a folder of the machine goes by through its environment; null for one that is not shown there. */
+function shownAs(fs: ProjectFs, path: string): string | null {
+    try {
+        return fs.fromProgram(fs.toProgram(path));
+    } catch (e) {
+        if (e instanceof ProjectFsError && e.code === 'outside-root') {
+            return null;
+        }
+
+        throw e;
+    }
 }
 
 /* How a path its programs name goes by here; null for one with a name this machine cannot spell. */
@@ -278,7 +328,8 @@ function rootIn({ fs }: Pick<InsidePlace, 'fs'>, roots: readonly string[], real:
  * folder of the machine is shown inside, however it was asked for, so what lies there is held to the machine's own rule.
  */
 async function landIn(place: InsidePlace, roots: readonly string[], real: string, named: string): Promise<string> {
-    const root = rootIn(place, roots, real, named);
+    const isIn = (root: string): boolean => isInside(place.fs.path, root, real);
+    const root = rootIn(place, roots.some(isIn) ? roots : await place.shownWorktrees(), real, named);
 
     if (place.within !== null) {
         rootIn(place, [place.within], real, named);
@@ -360,10 +411,16 @@ export async function judgeRead(place: InsidePlace, path: string): Promise<strin
  * What a change may touch: inside the project's worktrees there, never `.git` or Ruimte's own state, which moves only
  * through `project.save` and its rev. Answers the real path, its root and whether it is there.
  */
-export async function judgeChange(place: InsidePlace, path: string, verb: string, keepLink = true): Promise<{ real: string; root: string; exists: boolean }> {
+export async function judgeChange(
+    place: InsidePlace,
+    path: string,
+    verb: string,
+    keepLink = true,
+    known?: readonly string[]
+): Promise<{ real: string; root: string; exists: boolean }> {
     const asked = insidePath(place, path);
     const { real, exists } = await realInside(place.fs, asked, keepLink);
-    const root = await landIn(place, await realRootsOf(place), real, asked);
+    const root = await landIn(place, known ?? (await realRootsOf(place)), real, asked);
     const segments = place.fs.path.relative(root, real).split(place.fs.path.sep);
     // A root holds worktrees, each with a folder of Ruimte of its own, so that folder is looked for at any depth.
     const state = segments.slice(Math.max(segments.indexOf(PROJECT_DIR), 0));
@@ -379,8 +436,10 @@ export async function judgeChange(place: InsidePlace, path: string, verb: string
 /* Why none of a list of changes may be made, by where each path really lands; null when all may. Rejects when the environment does not answer. */
 export async function changeRefusal(place: InsidePlace, paths: readonly string[]): Promise<string | null> {
     try {
+        const roots = await realRootsOf(place);
+
         for (const path of paths) {
-            await judgeChange(place, path, 'changed');
+            await judgeChange(place, path, 'changed', true, roots);
         }
 
         return null;

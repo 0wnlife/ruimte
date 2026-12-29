@@ -54710,6 +54710,10 @@
       "knownVersion": {
         "type": "string",
         "minLength": 1
+      },
+      "editOf": {
+        "type": "string",
+        "minLength": 1
       }
     },
     "required": [
@@ -55071,6 +55075,10 @@
       "within": {
         "type": "string",
         "minLength": 1
+      },
+      "editOf": {
+        "type": "string",
+        "minLength": 1
       }
     },
     "required": [
@@ -55226,6 +55234,10 @@
       },
       "expectedMtime": {
         "type": "number"
+      },
+      "editOf": {
+        "type": "string",
+        "minLength": 1
       }
     },
     "required": [

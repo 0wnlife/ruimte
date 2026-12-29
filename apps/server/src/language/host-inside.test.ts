@@ -2,14 +2,17 @@ import { beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileUri } from '@adecore/lsp';
-import type { LanguageServerStatus } from '@ruimte/contracts';
+import { LANGUAGE_ERROR_CODES, type LanguageServerStatus } from '@ruimte/contracts';
+import { NO_MACHINE_HOME } from '../disk/machine-home.ts';
 import { provideInsideFolders } from '../disk/machine-start.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { MountedFs } from '../environments/mounted-fs.ts';
 import { PathMap } from '../environments/path-map.ts';
+import { changeRefusal } from '../fs/inside-place.ts';
 import * as reporter from '../telemetry/reporter.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
+import type { SessionEvent } from '../wire.ts';
 import { CustomLanguageServers } from './custom.ts';
 import { LanguageHost } from './host.ts';
 import type { InsideExec, LanguageInside } from './inside.ts';
@@ -17,7 +20,7 @@ import { nativeProgramFile, nativeStubsOf } from './native.ts';
 import type { ProjectSqlSettings } from './profiles.ts';
 import type { LanguageProcessSpec } from './runtime.ts';
 import { STABLE_AFTER_MS } from './server.ts';
-import { fakeStubScripts, fakeSpawner, settle, type FakeSpawner } from './test-fakes.ts';
+import { fakeStubScripts, fakeSpawner, FULL_CAPABILITIES, settle, type FakeSpawner } from './test-fakes.ts';
 import { WorktreeBuildChoices } from './worktree-build.ts';
 
 /* Where the environment shows the project's folder. */
@@ -48,6 +51,8 @@ interface InsideRig {
     programs: Set<string>;
     /* The statuses the client heard, in order. */
     heard: LanguageServerStatus[];
+    /* Everything the client heard. */
+    events: SessionEvent[];
     /* The environment goes before anyone was told. */
     cut: () => void;
     /* The time the servers read. */
@@ -93,6 +98,7 @@ function insideRig(
         specs,
         programs,
         heard: [],
+        events: [],
         time: { now: 1_000 },
         cut: () => {
             isReady = false;
@@ -123,6 +129,12 @@ function insideRig(
         agentWorktrees: () => {
             requireReady();
             return Promise.resolve(options.agentWorktrees ?? null);
+        },
+        changeRefusal: async (projectId, paths) => {
+            requireReady();
+            const home = { refuse: async () => undefined, policy: async () => NO_MACHINE_HOME };
+
+            return await changeRefusal({ projectId, fs: mounted, folder: app, roots: [app], shownWorktrees: async () => [], within: null, home }, paths);
         },
         exec: async () => {
             requireReady();
@@ -157,6 +169,7 @@ function insideRig(
         }
     });
     rig.host.subscribe('client-1', (event) => {
+        rig.events.push(event);
         if (event.event !== 'language.status' || event.payload.projectId !== 'p1') {
             return;
         }
@@ -655,6 +668,115 @@ describe('the servers of a project linked to an environment', () => {
         await turn(true);
         await ready('tailwind');
         expect(statusOf(await host.status('p1'), 'tailwind')?.documents).toBe(1);
+    });
+
+    describe('an edit of a server inside', () => {
+        const at = (path: string): string => pathToFileUri(join(app, path));
+        const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } };
+        const text = (uri: string) => ({ textDocument: { uri, version: null }, edits: [{ range, newText: 'x' }] });
+        const ours = () => ({ changes: { [at('src/a.ts')]: [{ range, newText: 'x' }] } });
+        // Each names a file of the project first, so what is refused is the whole.
+        const beyond: [string, () => object][] = [
+            ['a file elsewhere on this machine', () => ({ changes: { [at('src/a.ts')]: [], [pathToFileUri(join(root, 'other', 'b.ts'))]: [] } })],
+            ['a file behind a link that leads out', () => ({ documentChanges: [text(at('src/a.ts')), text(at('led/b.ts'))] })],
+            ['a file it makes there', () => ({ documentChanges: [text(at('src/a.ts')), { kind: 'create', uri: at('led/new.ts') }] })],
+            ['a file it moves there', () => ({ documentChanges: [{ kind: 'rename', oldUri: at('src/a.ts'), newUri: at('led/a.ts') }] })],
+            ['a file it takes from there', () => ({ documentChanges: [{ kind: 'rename', oldUri: at('led/b.ts'), newUri: at('src/b.ts') }] })],
+            ['a file it deletes there', () => ({ documentChanges: [text(at('src/a.ts')), { kind: 'delete', uri: at('led/b.ts') }] })],
+            ['what is no file', () => ({ changes: { [at('src/a.ts')]: [], 'untitled:one': [] } })]
+        ];
+
+        async function running() {
+            const rig = insideRig({
+                capabilities: {
+                    tsgo: {
+                        ...FULL_CAPABILITIES,
+                        renameProvider: true,
+                        codeActionProvider: { resolveProvider: true },
+                        executeCommandProvider: { commands: ['fix'] }
+                    }
+                }
+            });
+
+            rig.fs.link(`${INSIDE}/led`, '/elsewhere').seed({ '/elsewhere/b.ts': 'theirs' });
+            await rig.host.open('client-1', { projectId: 'p1', path: 'src/a.ts', languageId: 'typescript', text: 'let a = 1;\n' });
+            await rig.ready();
+
+            const { server } = rig.spawner.processes[0]!;
+            const ask = (method: string, params: object, server?: string) =>
+                rig.host.request({ projectId: 'p1', path: 'src/a.ts', method, params, server } as never);
+
+            return {
+                ...rig,
+                server,
+                rename: () => ask('textDocument/rename', { position: range.start, newName: 'b' }),
+                actions: () => ask('textDocument/codeAction', { range, context: { diagnostics: [] } }),
+                resolve: () => ask('codeAction/resolve', { title: 'Fix' }, 'typescript'),
+                command: () => rig.host.command('client-1', { projectId: 'p1', path: 'src/a.ts', command: 'fix' })
+            };
+        }
+
+        it.each(beyond)('is left out whole on every way to a client when it names %s', async (_name, made) => {
+            const edit = made();
+            const { host, server, events, rename, actions, resolve, command } = await running();
+
+            server.handle('textDocument/rename', () => edit);
+            server.handle('textDocument/codeAction', () => [
+                { title: 'Bad', kind: 'quickfix', edit, command: { title: 'Bad', command: 'fix' } },
+                { title: 'Good', edit: ours() }
+            ]);
+            server.handle('codeAction/resolve', () => ({ title: 'Fix', edit }));
+            server.handle('workspace/executeCommand', async () => await server.request('workspace/applyEdit', { edit }));
+
+            await expect(rename()).rejects.toMatchObject({ code: LANGUAGE_ERROR_CODES.failed });
+            await expect(resolve()).rejects.toMatchObject({ code: LANGUAGE_ERROR_CODES.failed });
+            expect((await actions()).result).toEqual([
+                { title: 'Bad', kind: 'quickfix', disabled: { reason: expect.any(String) } },
+                { title: 'Good', edit: ours() }
+            ]);
+            expect((await command()).result).toMatchObject({ applied: false, failureReason: expect.any(String) });
+            expect(events.filter((event) => event.event === 'language.edit')).toEqual([]);
+            expect((await host.log('p1', 'typescript')).filter((line) => line.text.startsWith('Left out'))).toHaveLength(4);
+        });
+
+        it('goes to the client when every file is of the project, and says it cannot be judged while the environment is gone', async () => {
+            const { server, events, host, rename, command, cut } = await running();
+
+            server.handle('textDocument/rename', () => ours());
+            server.handle('workspace/executeCommand', async () => await server.request('workspace/applyEdit', { edit: ours() }));
+
+            expect((await rename()).result).toEqual(ours());
+            const asked = command();
+            await settle();
+            const [sent] = events.flatMap((event) => (event.event === 'language.edit' ? [event.payload] : []));
+            expect(sent?.edit).toEqual(ours());
+            host.answerEdit('client-1', { projectId: 'p1', editId: sent!.editId, applied: true });
+            expect((await asked).result).toEqual({ applied: true });
+
+            cut();
+            await expect(rename()).rejects.toMatchObject({ code: LANGUAGE_ERROR_CODES.unavailable });
+            expect((await command()).result).toEqual({ applied: false, failureReason: 'Box is stopped' });
+        });
+
+        it('has a client show the file of the project a link leads to, and none outside it or that is not there', async () => {
+            const { server, events, host, fs } = await running();
+            let shown = '';
+            server.handle('workspace/executeCommand', async () => await server.request('window/showDocument', { uri: at(shown) }));
+            const show = async (path: string) => {
+                shown = path;
+
+                return (await host.command('client-1', { projectId: 'p1', path: 'src/a.ts', command: 'fix' })).result;
+            };
+
+            fs.link(`${INSIDE}/broken.ts`, '/nowhere/b.ts');
+            expect(await show('src/a.ts')).toEqual({ success: true });
+            expect(await show('broken.ts')).toEqual({ success: false });
+            expect(await show('led/b.ts')).toEqual({ success: false });
+            // On this machine the same link may lead to another file, so the client opens the end of the one inside.
+            fs.link(`${INSIDE}/again.ts`, `${INSIDE}/src/a.ts`);
+            expect(await show('again.ts')).toEqual({ success: true });
+            expect(events.flatMap((event) => (event.event === 'language.show' ? [event.payload.path] : []))).toEqual(['src/a.ts', 'src/a.ts']);
+        });
     });
 
     it('reads a file of the project for an agent, and none for a project it does not know', async () => {

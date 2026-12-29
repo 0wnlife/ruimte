@@ -79,6 +79,7 @@ beforeAll(async () => {
         projectId: 'app',
         fs: new MountedFs(guest, { life: 1, paths: new PathMap(key, [{ host: machineProject, inside: project }]), title: 'Box' }),
         roots: [shown('app.worktrees')],
+        shownWorktrees: async () => [],
         folder: machineProject,
         within: null,
         home: new MachineHome(join(base, 'home'))

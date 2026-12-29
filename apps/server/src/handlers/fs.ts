@@ -134,7 +134,7 @@ export interface FsDeps {
 }
 
 /* Where the pieces of an upload go: over a text file read at `expectedMtime`, or as bytes under `fs.writeBytesStart`. */
-type UploadTarget = { kind: 'text'; path: string; expectedMtime: number } | { kind: 'bytes'; write: ByteWrite };
+type UploadTarget = { kind: 'text'; path: string; expectedMtime: number; editOf?: string } | { kind: 'bytes'; write: ByteWrite };
 
 export function fsArea(deps: FsDeps): Area {
     const { watcher, inside } = deps;
@@ -206,6 +206,17 @@ function registerRequests(
             boundary: async () => await narrowTo(await boundaryOf(clientId), within),
             place: async () => await inside.places.projectPlaceOf(clientId, projectId, within)
         });
+
+    /*
+     * Where a request lands that carries out an edit of a project's servers. A server inside an environment chose the path, so
+     * the machine never opens it by its name here: whatever runs inside could put a link there after it was judged. Any other
+     * request is a person's own and goes by its path.
+     */
+    const placeFor = async (clientId: string, editOf: string | undefined, path: string, within?: string): Promise<InsidePlace | null> =>
+        (editOf === undefined ? null : await inside.places.projectPlaceOf(clientId, editOf, within)) ??
+        (await inside.places.heldPlaceOf(clientId, path, within));
+    // A client that made the edits itself is carrying out a server's edit.
+    const editOf = (payload: { projectId?: string; edits?: boolean }): string | undefined => (payload.edits === false ? payload.projectId : undefined);
 
     dispatcher.register('fs.browse', async (payload, client) => {
         const target = browseTarget(payload.partialPath, payload.cwd);
@@ -318,7 +329,7 @@ function registerRequests(
     dispatcher.register(
         'fs.read',
         async (payload, client) => {
-            const place = await inside.places.heldPlaceOf(client.id, payload.path, payload.within);
+            const place = await placeFor(client.id, payload.editOf, payload.path, payload.within);
 
             if (place === null) {
                 await machineHome.refuse(payload.path);
@@ -340,7 +351,7 @@ function registerRequests(
     dispatcher.register(
         'fs.write',
         async (payload, client) => {
-            const place = await inside.places.heldPlaceOf(client.id, payload.path, payload.within);
+            const place = await placeFor(client.id, payload.editOf, payload.path, payload.within);
 
             if (place !== null) {
                 const saved = await writeInside(place, payload.path, payload.text, payload.expectedMtime);
@@ -378,12 +389,14 @@ function registerRequests(
     });
 
     dispatcher.register('fs.writeStart', async (payload, client) => {
-        if ((await inside.places.heldPlaceOf(client.id, payload.path)) === null) {
+        if ((await placeFor(client.id, payload.editOf, payload.path)) === null) {
             await machineHome.refuse(payload.path);
         }
         refuseClosed(client);
 
-        return { uploadId: uploads.start(client.id, payload.size, { kind: 'text', path: payload.path, expectedMtime: payload.expectedMtime }) };
+        const { path, expectedMtime } = payload;
+
+        return { uploadId: uploads.start(client.id, payload.size, { kind: 'text', path, expectedMtime, editOf: payload.editOf }) };
     });
 
     dispatcher.register('fs.writeBytesStart', async (payload, client) => {
@@ -420,7 +433,7 @@ function registerRequests(
             }
 
             const text = uploadedText(bytes);
-            const place = await inside.places.heldPlaceOf(client.id, target.path);
+            const place = await placeFor(client.id, target.editOf, target.path);
 
             if (place !== null) {
                 const saved = await writeInside(place, target.path, text, target.expectedMtime, FS_WRITE_MAX_BYTES);
@@ -448,7 +461,7 @@ function registerRequests(
     });
 
     dispatcher.register('fs.create', async (payload, client) => {
-        const place = await inside.places.heldPlaceOf(client.id, payload.path, payload.within);
+        const place = await placeFor(client.id, editOf(payload), payload.path, payload.within);
 
         if (place === null) {
             await machineHome.refuse(payload.path);
@@ -470,7 +483,7 @@ function registerRequests(
     });
 
     dispatcher.register('fs.delete', async (payload, client) => {
-        const place = await inside.places.heldPlaceOf(client.id, payload.path);
+        const place = await placeFor(client.id, editOf(payload), payload.path);
 
         if (place === null) {
             await machineHome.refuse(payload.path);
@@ -491,7 +504,7 @@ function registerRequests(
     dispatcher.register('fs.rename', async (payload, client) => {
         refuseCrossing(payload.path, payload.to);
 
-        const place = await inside.places.heldPlaceOf(client.id, payload.path);
+        const place = await placeFor(client.id, editOf(payload), payload.path);
 
         if (place === null) {
             await Promise.all([machineHome.refuse(payload.path), machineHome.refuse(payload.to)]);

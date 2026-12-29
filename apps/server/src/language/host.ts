@@ -8,7 +8,6 @@ import {
     planWorkspaceOperations,
     StaleResultError,
     TextMirror,
-    watchesFile,
     type ApplyWorkspaceEditParams,
     type ApplyWorkspaceEditResult,
     type Diagnostic,
@@ -25,6 +24,7 @@ import {
 } from '@adecore/lsp';
 import { KeyedSerializer } from '@adecore/utils/async';
 import { isWithin } from '@adecore/utils/path';
+import { isRecord } from '@adecore/utils/record';
 import {
     LANGUAGE_ERROR_CODES,
     LANGUAGE_METHODS,
@@ -209,6 +209,8 @@ interface PendingMessage {
 }
 
 const EDIT_ANSWER_MS = 30_000;
+/* How many messages of one server, or edits of one project, may wait for a client at a time. */
+const MAX_WAITING = 50;
 
 function withoutItemData(params: object): object {
     const { item } = params as { item: Record<string, unknown> };
@@ -457,7 +459,7 @@ export class LanguageHost {
         // A server inside keeps no cache in the storage on the machine.
         const liveFolders = (): string[] =>
             [...this.projects.values(), ...this.ending]
-                .filter((project) => project.place.home === null && project.servers.get('php-native')?.live)
+                .filter((project) => project.place.runsInstalls && project.servers.get('php-native')?.live)
                 .map((project) => project.folder);
 
         return {
@@ -747,11 +749,62 @@ export class LanguageHost {
         // The data of a server that is gone means nothing to the one that answers instead.
         const routed = pinned === null ? params : pinnedServer === undefined ? withoutItemData(pinned.params) : pinned.params;
         try {
-            const answer = await this.route(servers, document, payload.method, routed, payload.server ?? pinnedServer);
+            const answer = await this.withinBounds(
+                project,
+                payload.method,
+                await this.route(servers, document, payload.method, routed, payload.server ?? pinnedServer)
+            );
             return { ...answer, result: tagHierarchy(payload.method, answer.result, answer.server) };
         } catch (error) {
             throw translated(error);
         }
+    }
+
+    /*
+     * An answer whose edits a client may make. One that would reach where its server may not is left out whole: a rename or a
+     * resolved action is refused with the reason, and an action of a list stays in its place without its edit, so the others
+     * keep theirs.
+     */
+    private async withinBounds(project: ProjectLanguage, method: LanguageMethod, answer: LanguageRequestResult): Promise<LanguageRequestResult> {
+        const { result, server } = answer;
+        const editRefusal = async (edit: unknown): Promise<void> => {
+            const [refusal] = await project.place.editRefusals([edit]);
+
+            if (refusal != null) {
+                this.leftOut(project, server, `its answer to ${method}`, refusal);
+                throw new LanguageError(LANGUAGE_ERROR_CODES.failed, refusal);
+            }
+        };
+
+        if (method === 'textDocument/rename' && result !== null) {
+            await editRefusal(result);
+        }
+        if (method === 'codeAction/resolve' && isRecord(result) && result.edit !== undefined) {
+            await editRefusal(result.edit);
+        }
+        if (method !== 'textDocument/codeAction' || !Array.isArray(result)) {
+            return answer;
+        }
+
+        const edits = result.map((action: unknown) => (isRecord(action) ? action.edit : undefined));
+        const asked = edits.filter((edit) => edit !== undefined);
+        const refusals = (asked.length === 0 ? [] : await project.place.editRefusals(asked)).values();
+        const actions = result.map((action: Record<string, unknown>, index) => {
+            const reason = edits[index] === undefined ? null : refusals.next().value!;
+
+            if (reason === null) {
+                return action;
+            }
+            this.leftOut(project, answer.itemServers?.[index] ?? server, `the edit of "${String(action.title)}"`, reason);
+
+            return { title: action.title, kind: action.kind, disabled: { reason } };
+        });
+
+        return { ...answer, result: actions };
+    }
+
+    private leftOut(project: ProjectLanguage, component: string, what: string, reason: string): void {
+        [...project.servers.values()].find((server) => server.hasComponent(component))?.log.push('host', `Left out ${what}: ${reason}`);
     }
 
     /*
@@ -881,7 +934,7 @@ export class LanguageHost {
     async outsideFilesChanged(changes: readonly FileChange[]): Promise<void> {
         await Promise.all(
             [...this.projects.values()]
-                .filter((project) => project.place.home === null)
+                .filter((project) => project.place.readsOutside)
                 .flatMap((project) => [...project.servers.values()].map((server) => server.filesChanged(changes)))
         );
     }
@@ -926,8 +979,7 @@ export class LanguageHost {
                 const state: LanguageServerState | 'not-installed' = installed[index] ? (server?.state ?? 'stopped') : 'not-installed';
                 const buildHeld = project.buildHeld && buildCodeOf(kind) !== undefined;
                 const message = server?.message ?? (buildHeld ? BUILD_HELD_MESSAGE : undefined);
-                const missing =
-                    installed[index] || project.place.home === null ? undefined : (project.place.downStatus(kind, server)?.message ?? server?.message);
+                const missing = installed[index] ? undefined : project.place.missingInside(kind, server);
 
                 return {
                     kind,
@@ -1379,7 +1431,7 @@ export class LanguageHost {
         if (!project) {
             return;
         }
-        const wanted = [...project.servers.values()].some((server) => server.watchedFiles().length > 0);
+        const wanted = [...project.servers.values()].some((server) => server.watchesFiles());
         if (!wanted) {
             project.watcher?.close();
             project.watcher = null;
@@ -1391,10 +1443,7 @@ export class LanguageHost {
         const watcher = new ProjectFileWatcher({
             folder: project.folder,
             ...project.place.files.watching(),
-            wants: (path) =>
-                [...project.servers.values()].some((server) =>
-                    ([1, 2, 3] as const).some((type) => watchesFile(server.watchedFiles(), project.folder, path, type))
-                ),
+            wants: (path) => [...project.servers.values()].some((server) => server.watches(path)),
             onChanges: (changes) => {
                 for (const server of project.servers.values()) {
                     void server.filesChanged(changes);
@@ -1407,13 +1456,32 @@ export class LanguageHost {
         project.watcher = watcher;
     }
 
-    /* The edit goes to the client whose command this server runs, which makes it or says why not; a request with no command to answer for is refused. */
-    private askForEdit(server: LanguageServer, params: ApplyWorkspaceEditParams): Promise<ApplyWorkspaceEditResult> {
-        const clientId = this.projects.get(server.projectId)?.commands.get(server)?.clientId ?? null;
-        if (clientId === null) {
-            return Promise.resolve({ applied: false, failureReason: 'No command of a client is running' });
+    /*
+     * The edit goes to the client whose command this server runs, which makes it or says why not. A request with no command to
+     * answer for is refused, and so is an edit that reaches where the server may not, before a client hears of it.
+     */
+    private async askForEdit(server: LanguageServer, params: ApplyWorkspaceEditParams): Promise<ApplyWorkspaceEditResult> {
+        const project = this.projects.get(server.projectId);
+        const running = (): string | null => project?.commands.get(server)?.clientId ?? null;
+        const clientId = running();
+        if (project === undefined || clientId === null) {
+            return { applied: false, failureReason: 'No command of a client is running' };
         }
-        return this.sendEdit(server.projectId, clientId, params.edit, params.label);
+        let refusal: string | null;
+        try {
+            refusal = (await project.place.editRefusals([params.edit]))[0]!;
+        } catch (error) {
+            refusal = errorText(error);
+        }
+        if (refusal !== null) {
+            server.log.push('host', `Left out the edit its command asked for: ${refusal}`);
+            return { applied: false, failureReason: refusal };
+        }
+        // The command may have ended while the edit was judged, and the next one is another client's.
+        if (running() !== clientId) {
+            return { applied: false, failureReason: 'No command of a client is running' };
+        }
+        return await this.sendEdit(server.projectId, clientId, params.edit, params.label);
     }
 
     /*
@@ -1431,7 +1499,9 @@ export class LanguageHost {
 
         const holders = this.options.holders(server.projectId);
 
-        if (holders.length === 0 || (!request && params.type > 2)) {
+        const waiting = [...this.messages.values()].filter((pending) => pending.server === server).length;
+
+        if (holders.length === 0 || (!request && params.type > 2) || (request && waiting >= MAX_WAITING)) {
             return Promise.resolve(null);
         }
 
@@ -1534,7 +1604,12 @@ export class LanguageHost {
         let stored: string;
 
         try {
-            stored = storedPathOf(project.folder, await this.pathOf(project, path));
+            const shown = await project.place.shownPath(await this.pathOf(project, path));
+
+            if (shown === null) {
+                return refuse('it cannot be read there');
+            }
+            stored = storedPathOf(project.folder, shown);
         } catch {
             return refuse('the file is not one a client may open');
         }
@@ -1639,6 +1714,10 @@ export class LanguageHost {
         // A client that left before the server asked would never answer; `dropClient` only settles edits already sent.
         if (!this.sinks.clientIds().includes(clientId)) {
             return Promise.resolve({ applied: false, failureReason: 'The client went away' });
+        }
+
+        if ([...this.edits.values()].filter((pending) => pending.projectId === projectId && pending.clientId === clientId).length >= MAX_WAITING) {
+            return Promise.resolve({ applied: false, failureReason: 'The client still has other edits to answer' });
         }
 
         const editId = `edit-${++this.editCounter}`;
@@ -1760,6 +1839,11 @@ export class LanguageHost {
         server: LanguageServer,
         what: string
     ): Promise<string[]> {
+        const [refused] = await project.place.editRefusals([edit]);
+        if (refused != null) {
+            server.log.push('host', `${server.kind} left out the edit of a ${what}: ${refused}`);
+            return [];
+        }
         let plan: WorkspaceEditPlan;
         try {
             plan = await planWorkspaceOperations(edit, this.editSource(project));
@@ -2007,7 +2091,7 @@ export class LanguageHost {
                     return;
                 }
                 for (const project of this.projects.values()) {
-                    const server = project.place.home === null ? project.servers.get(kind) : undefined;
+                    const server = project.place.runsInstalls ? project.servers.get(kind) : undefined;
                     if (server) {
                         void bestEffort('server.ensureStarted', server.ensureStarted());
                     }
@@ -2019,7 +2103,7 @@ export class LanguageHost {
     /* A kind runs another install now, so every server of it that ran starts again on it. */
     private installSwitched(kind: CatalogKind): void {
         for (const project of this.projects.values()) {
-            const server = project.place.home === null ? project.servers.get(kind) : undefined;
+            const server = project.place.runsInstalls ? project.servers.get(kind) : undefined;
             if (server && server.state !== 'stopped') {
                 void bestEffort('server.restart', server.restart());
             }

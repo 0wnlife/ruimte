@@ -97,6 +97,17 @@ describe('Worktrees', () => {
         expect(heard).toContain(worktree.path);
     });
 
+    test('names the worktrees made for one project, and those made for none only to the folder their repository is in', async () => {
+        const mine = await worktrees.add(repo, 'mine', { madeBy: 'client', projectId: 'p1' });
+        const theirs = await worktrees.add(repo, 'theirs', { madeBy: 'client', projectId: 'p2' });
+        const nobodys = await worktrees.add(repo, 'nobodys', { madeBy: 'client' });
+        await git(['worktree', 'add', '-q', join(root, 'by-hand'), '-b', 'by-hand']);
+
+        expect((await worktrees.madeForProject(repo, 'p1')).sort()).toEqual([mine.worktree.path, nobodys.worktree.path].sort());
+        expect(await worktrees.madeForProject(nobodys.worktree.path, 'p2')).toEqual([theirs.worktree.path]);
+        expect(await worktrees.madeForProject(home, 'p1')).toEqual([]);
+    });
+
     test('adds a worktree for a new branch under the app data dir, lists it, answers the same one again, removes it', async () => {
         const added = await worktrees.add(repo, 'feature/x');
         expect(added.created).toBe(true);

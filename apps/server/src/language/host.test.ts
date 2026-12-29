@@ -1039,6 +1039,39 @@ describe('commands', () => {
         expect((await running).result).toEqual({ applied: { applied: false, failureReason: 'Not open' } });
     });
 
+    it('lets a server have so many edits and questions wait for a client, and answers the next at once', async () => {
+        const { host, server, events } = await runningServer();
+        const answered: unknown[] = [];
+        const { promise: ended, resolve: end } = Promise.withResolvers<void>();
+        const askOften = (method: string, params: object): void => {
+            for (let i = 0; i < 51; i++) {
+                void server.request(method, params).then(
+                    (answer) => answered.push(answer),
+                    () => undefined
+                );
+            }
+        };
+        server.handle('workspace/executeCommand', async () => {
+            askOften('workspace/applyEdit', { edit });
+            askOften('window/showMessageRequest', { type: 2, message: 'Sure?', actions: [{ title: 'Yes' }] });
+            await ended;
+        });
+
+        const running = host.command('client-1', { projectId: 'p1', path: 'src/a.ts', command: 'fix.all' });
+        // More messages than one settle carries over.
+        for (let i = 0; i < 20; i++) {
+            await settle();
+        }
+
+        expect(kinds(events['client-1'], 'language.edit')).toHaveLength(50);
+        expect(kinds(events['client-1'], 'language.message')).toHaveLength(50);
+        expect(answered).toHaveLength(2);
+        expect(answered).toContainEqual({ applied: false, failureReason: 'The client still has other edits to answer' });
+        expect(answered).toContain(null);
+        end();
+        await running;
+    });
+
     it('refuses an edit while no command runs, and one the client leaves unanswered', async () => {
         const { host, server, clock, events } = await runningServer();
         expect(await server.request('workspace/applyEdit', { edit })).toMatchObject({ applied: false });

@@ -1,7 +1,7 @@
 import { posix, sep } from 'node:path';
 import { fileUriToPath, pathToFileUri, type LspTransport } from '@adecore/lsp';
 import type { ProjectFs } from '../disk/project-fs.ts';
-import { WatchBounds } from './inside-patterns.ts';
+import { RegistrationBounds } from './inside-patterns.ts';
 
 /*
  * The messages of a language server that runs inside for a folder of this machine. The host names every file by its path
@@ -43,7 +43,7 @@ const FILE_SCHEME = /^[\0- ]*f[\t\n\r]*i[\t\n\r]*l[\t\n\r]*e[\t\n\r]*:/i;
 
 /* `dropped` hears, in a line for the log of the server, what a message asked for that is not taken over. */
 export function mappedTransport(transport: LspTransport, sides: Sides, dropped: (line: string) => void): LspTransport {
-    const watched = new WatchBounds(dropped);
+    const registered = new RegistrationBounds(dropped);
     const outward = (uri: string): string => mappedUri(uri, (path) => sides.toProgram(path));
     const inward = (uri: string): string => inwardUri(uri, sides);
 
@@ -54,7 +54,7 @@ export function mappedTransport(transport: LspTransport, sides: Sides, dropped: 
             transport.onMessage((message) =>
                 listener(
                     mapped(
-                        watched.bounded(message),
+                        registered.bounded(message),
                         inward,
                         (text) => withLinks(text, inward),
                         (pattern) => inwardPattern(pattern, sides)

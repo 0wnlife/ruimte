@@ -114,6 +114,7 @@ async function linkedRig({
         findProgram: () => [],
         custom,
         inside: environmentLanguage({
+            changeRefusal: async () => null,
             place: async ({ cwd }) => {
                 if (linked === null) {
                     return { kind: 'machine' };

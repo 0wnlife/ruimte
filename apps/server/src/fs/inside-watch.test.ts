@@ -36,6 +36,7 @@ function watching() {
             fs: new MountedFs(guest, { life: 1, title: 'Box', paths: new PathMap(APP, []) }),
             folder: at('/workspaces/app'),
             roots: [at('/workspaces/app.worktrees')],
+            shownWorktrees: async () => [],
             within: null,
             home: { refuse: async () => undefined, policy: async () => NO_MACHINE_HOME }
         };

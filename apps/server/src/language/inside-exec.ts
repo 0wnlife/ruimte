@@ -164,6 +164,7 @@ function spawnInside({ placement, cwd }: InsideLookup, spec: LanguageProcessSpec
 
 export interface EnvironmentLanguageDeps extends InsideExecDeps {
     homeOf: LanguageInside['homeOf'];
+    changeRefusal: LanguageInside['changeRefusal'];
     /* The worktrees of agents of a repository, read with git on whatever executor is in effect (`onGit`). */
     agentWorktrees(folder: string): Promise<{ main: string; paths: string[] } | null>;
     onChange: LanguageInside['onChange'];
@@ -175,6 +176,7 @@ export function environmentLanguage(deps: EnvironmentLanguageDeps): LanguageInsi
         homeOf: (projectId) => deps.homeOf(projectId),
         fsOf: (projectId) => insideFsOf(deps, projectId),
         agentWorktrees: (projectId, folder) => onGit(gitExecutorOn(insideFsOf(deps, projectId)), () => deps.agentWorktrees(folder)),
+        changeRefusal: (projectId, paths) => deps.changeRefusal(projectId, paths),
         exec: (projectId, folder) => insideExec(deps, projectId, folder),
         onChange: (listener) => deps.onChange(listener)
     };

@@ -7,7 +7,7 @@ import { LanguageError } from './language-error.ts';
 import { isCatalogKind, KIND_PROFILES, type CatalogKind, type KindProfile, type ProjectSqlSettings } from './profiles.ts';
 import type { MachineFiles, ProjectFiles } from './project-files.ts';
 import { spawnLanguageProcess, type LanguageRuntime, type SpawnLanguageProcess } from './runtime.ts';
-import { LanguageServer, type LanguageServerHooks } from './server.ts';
+import { LanguageServer, MACHINE_PATTERNS, type LanguageServerHooks } from './server.ts';
 import type { StorageGate } from './storage-gate.ts';
 
 /* What a status says of a server apart from how it does. */
@@ -47,8 +47,12 @@ export interface ServerPlace {
     readonly projectId: string;
     readonly folder: string;
     readonly files: ProjectFiles;
-    /* The environment; null on this machine, whose installs and files outside the project its servers then have. */
+    /* The environment; null on this machine. It tells one place from another and nothing else: what a place does differently it says below. */
     readonly home: InsideHome | null;
+    /* Whether its servers run what is installed on this machine, so an install, an update and the PHP cache are theirs too. */
+    readonly runsInstalls: boolean;
+    /* Whether its servers read files of this machine outside the project, such as a schema snapshot. */
+    readonly readsOutside: boolean;
     /* The kinds that run here, of those a document asks for. */
     runnable(kinds: readonly LanguageServerId[]): LanguageServerId[];
     /* Whether the scripts of a project that uses Vue go to the Vue kind here. */
@@ -63,6 +67,15 @@ export interface ServerPlace {
     downStatus(kind: LanguageServerId, server: LanguageServer | undefined): LanguageServerStatus | null;
     /* The same, after asking what takes a moment. */
     absentStatus(kind: LanguageServerId, server: LanguageServer | undefined): Promise<LanguageServerStatus | null>;
+    /* Why the environment of the project does not have a kind; undefined on this machine, where an install brings it. */
+    missingInside(kind: LanguageServerId, server: LanguageServer | undefined): string | undefined;
+    /*
+     * Why each of these edits of a server may not be made, null for one that may, whoever makes it: this machine, or a client
+     * the edit is handed to. A rejection when that cannot be told now.
+     */
+    editRefusals(edits: readonly unknown[]): Promise<(string | null)[]>;
+    /* Where the file a server asks to show really is, which is what a client opens; null when it may not be shown. */
+    shownPath(path: string): Promise<string | null>;
     /* What the SQL of the project is read against, as a server here reads it. */
     sqlSettings(): Promise<ProjectSqlSettings | null>;
     shellCallOf(kind: CatalogKind, path: string): Promise<ShellCall>;
@@ -149,6 +162,8 @@ class MachinePlace implements ServerPlace {
     readonly projectId: string;
     readonly folder: string;
     readonly home = null;
+    readonly runsInstalls = true;
+    readonly readsOutside = true;
     readonly runsVue = true;
     private readonly deps: MachineServersDeps;
     private readonly servers: MachineServers;
@@ -190,6 +205,7 @@ class MachinePlace implements ServerPlace {
             ...(kind === 'php-native' ? { beforeSpawn: () => phpGate.wait() } : {}),
             ...start,
             spawn: spawn ?? spawnLanguageProcess,
+            patterns: MACHINE_PATTERNS,
             files: this.files,
             ownTypescript: !untrusted(this.folder),
             sqlSettings: () => this.sqlSettings(),
@@ -207,6 +223,19 @@ class MachinePlace implements ServerPlace {
 
     absentStatus(kind: LanguageServerId, server: LanguageServer | undefined): Promise<LanguageServerStatus | null> {
         return this.servers.absentStatus(kind, server);
+    }
+
+    missingInside(): undefined {
+        return undefined;
+    }
+
+    // A server here runs as the person and could make the edit itself.
+    async editRefusals(edits: readonly unknown[]): Promise<null[]> {
+        return edits.map(() => null);
+    }
+
+    async shownPath(path: string): Promise<string> {
+        return path;
     }
 
     async sqlSettings(): Promise<ProjectSqlSettings | null> {
