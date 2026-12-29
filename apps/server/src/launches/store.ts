@@ -29,8 +29,8 @@ import {
 import { ClientSinks } from '../client-sinks.ts';
 import { toPosix } from '../disk/posix-path.ts';
 import { errorText } from '../error-text.ts';
-import { cachedRepos } from '../git/repo-cache.ts';
-import { counterpartOf, type WorktreePlace } from '../git/worktree-place.ts';
+import { cachedRepos, counterpartOf } from '../git/machine.ts';
+import { type WorktreePlace } from '../git/worktree-place.ts';
 import type { WorktreePort } from '../git/worktree-ports.ts';
 import { PairedWriteRaced, PairedWriteStuck, recoverPaired, writePaired, type PairedFile } from '../projects/paired-write.ts';
 import {

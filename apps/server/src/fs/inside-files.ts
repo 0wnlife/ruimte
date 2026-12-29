@@ -24,12 +24,14 @@ import {
     type FsReadResult,
     type FsWriteResult
 } from '@ruimte/contracts';
+import { ProjectFsError } from '../disk/fs-error.ts';
+import { cacheKey } from '../disk/fs-place.ts';
 import { moveToInsideTrash } from '../disk/inside-trash.ts';
 import { languageOf } from '../disk/language-of.ts';
-import { ProjectFsError, readAll, type FsStat, type ProjectFs } from '../disk/project-fs.ts';
+import { readAll, type FsStat, type ProjectFs } from '../disk/project-fs.ts';
 import { looksLikeSvg, sniffMime } from '../disk/sniff.ts';
+import { gitExecutorOn, onGit } from '../git/executor.ts';
 import { ignoredPaths } from '../git/ignore.ts';
-import { gitExecutorOn, onGit } from '../git/run.ts';
 import { insideFailure, insidePath, judgeChange, judgeRead, realRootsOf, rootIn, withinPosix, type InsidePlace } from './inside-place.ts';
 import { indexSource } from './line-index.ts';
 import { ListError } from './list.ts';
@@ -120,7 +122,8 @@ export async function listInside(place: InsidePlace, path: string, options: { de
 
             const read: FsEntry[] = [];
 
-            for (const entry of listed) {
+            truncated = listed.truncated;
+            for (const entry of listed.entries) {
                 const visibility = classifyEntry(entry.name, { inRepository: repository !== null });
 
                 if (visibility === 'never' || (visibility === 'shy' && !includeHidden)) {
@@ -382,7 +385,7 @@ export async function writeInside(
     const { fs } = place;
 
     return guarded(() =>
-        saves.run(`${fs.key}\0${real}`, async () => {
+        saves.run(cacheKey(fs.place, real), async () => {
             const entry = await orMissing(fs.lstat(real));
 
             if (entry === null) {

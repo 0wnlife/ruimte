@@ -1,8 +1,9 @@
 import { mkdir, mkdtemp, open, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { bestEffort } from '../best-effort.ts';
-import { isFileName } from './path-segment.ts';
-import { MAX_LIST_ENTRIES, READ_CHUNK, type ProjectFs } from './project-fs.ts';
+import { hostFs } from './host-fs.ts';
+import { isSegment } from './paths.ts';
+import { READ_CHUNK, type ProjectFs } from './project-fs.ts';
 
 /* A copy on the machine of a file or folder from inside an environment, gone once `remove` ran. */
 export interface CopiedOut {
@@ -46,7 +47,7 @@ function spend(rules: CopyOutRules, budget: CopyBudget, bytes: number, path: str
  */
 function targetIn(parent: string, name: string, rules: CopyOutRules): string {
     const target = join(parent, name);
-    if (!isFileName(name) || dirname(target) !== parent) {
+    if (!isSegment(hostFs.path, name) || dirname(target) !== parent) {
         throw rules.refuse(`${JSON.stringify(name)} is no file name on this machine, so it is not copied out of its environment`);
     }
     return target;
@@ -76,12 +77,8 @@ async function copyFile(fs: ProjectFs, from: string, to: string, rules: CopyOutR
 async function copyFolder(fs: ProjectFs, from: string, to: string, rules: CopyOutRules, budget: CopyBudget): Promise<void> {
     // Not recursive: the folder is new in a folder of its own, so one already there is refused.
     await mkdir(to, { mode: 0o700 });
-    const entries = await fs.list(from, { depth: 1, hidden: true, limit: MAX_LIST_ENTRIES });
-    // A list that reached its limit may have been cut short, and a copy that misses files would say nothing of it.
-    if (entries.length >= MAX_LIST_ENTRIES) {
-        throw rules.refuse(`${from} holds too many files to copy out of its environment: at most ${MAX_LIST_ENTRIES - 1} in one folder`);
-    }
-    for (const entry of entries) {
+    // Every name, since a list may be cut short and a copy that misses files would say nothing of it.
+    for (const entry of await fs.names(from)) {
         const target = targetIn(to, entry.name, rules);
         const source = fs.path.join(from, entry.name);
         if (entry.kind === 'directory') {

@@ -1,5 +1,4 @@
 import { CodedError } from '@adecore/agents';
-import { isWithin } from '@adecore/utils/path';
 import {
     isHiddenChatView,
     type ChatCreatePayload,
@@ -8,7 +7,7 @@ import {
     type ProjectNewInlineChatPayload,
     type ProjectNewInlineChatResult
 } from '@ruimte/contracts';
-import { pathsOf } from '../disk/path-flavor.ts';
+import { isInside, type PathFlavor } from '../disk/paths.ts';
 import type { ProjectStore } from './project-store.ts';
 import { newChatId } from './scratch-folder.ts';
 
@@ -20,7 +19,7 @@ export interface InlineChatHost {
     start(payload: ChatCreatePayload): Promise<unknown>;
     end(chatId: string): Promise<void>;
     /* The checkouts of the repository the folder is in, the folder's own first. */
-    worktreePaths(folder: string): Promise<string[]>;
+    worktreePaths(projectId: string, folder: string): Promise<string[]>;
 }
 
 const INLINE_CHAT_NAME = 'Inline edit';
@@ -29,12 +28,12 @@ const INLINE_CHAT_NAME = 'Inline edit';
  * The folder the agent works in: the project's, or the checkout of the repository the file is in when
  * that is a worktree, so a file of a worktree is changed there and not in the checkout beside it.
  */
-async function workingFolderOf(folder: string, path: string, host: InlineChatHost): Promise<string> {
-    const file = pathsOf(folder).resolve(folder, path);
-    if (isWithin(folder, file)) {
+async function workingFolderOf(projectId: string, folder: string, paths: PathFlavor, path: string, host: InlineChatHost): Promise<string> {
+    const file = paths.resolve(folder, path);
+    if (isInside(paths, folder, file)) {
         return folder;
     }
-    const worktree = (await host.worktreePaths(folder)).find((candidate) => isWithin(candidate, file));
+    const worktree = (await host.worktreePaths(projectId, folder)).find((candidate) => isInside(paths, candidate, file));
     if (worktree === undefined) {
         throw new InlineChatError('inline-path-outside', `${file} is outside ${folder} and the worktrees of its repository`);
     }
@@ -51,7 +50,7 @@ export async function newInlineChat(store: ProjectStore, payload: ProjectNewInli
     if (folder === null) {
         throw new InlineChatError('project-not-found', `No project ${payload.projectId}`);
     }
-    const cwd = await workingFolderOf(folder, payload.path, host);
+    const cwd = await workingFolderOf(payload.projectId, folder, store.fsOf(payload.projectId).path, payload.path, host);
     const id = newChatId();
     const view: ProjectChatView = {
         kind: 'chat',

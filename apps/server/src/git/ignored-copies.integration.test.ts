@@ -1,9 +1,10 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { describe, expect } from 'bun:test';
 import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileExists } from '@adecore/utils/fs';
 import { MachineHome } from '../disk/machine-home.ts';
+import { afterAll, beforeAll, beforeEach, test } from '../testing/machine-test.ts';
 import { IgnoredCopies } from './ignored-copies.ts';
 import { gitIn, initRepo, NO_WORKTREE_AGENTS, testWorktrees } from './test-repo.ts';
 import { WorktreeSets } from './worktree-sets.ts';

@@ -2,7 +2,8 @@ import { constants } from 'node:fs';
 import { lstat, open, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseNumstat, type Numstat } from './diff.ts';
-import { gitInside, runGit } from './run.ts';
+import { gitInside } from './executor.ts';
+import { runGit } from './run.ts';
 
 // Git calls a file binary when a NUL shows up this far in (`buffer_is_binary`, xdiff-interface.c).
 const BINARY_SNIFF_BYTES = 8000;

@@ -1,8 +1,8 @@
-import { afterAll, afterEach, beforeAll, beforeEach } from 'bun:test';
 import { appendFile, cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GitReposResult } from '@ruimte/contracts';
+import { afterAll, afterEach, beforeAll, beforeEach } from '../testing/machine-test.ts';
 import { listRepos } from './repos.ts';
 import type { WorktreeAgents } from './worktree-merge.ts';
 import { Worktrees } from './worktrees.ts';

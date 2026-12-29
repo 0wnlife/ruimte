@@ -2,12 +2,14 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, isAbsolute, posix, resolve } from 'node:path';
 import { isBelow } from '@adecore/utils/path';
 import { ICON_MAX_BYTES, PROJECT_DIR, clipText } from '@ruimte/contracts';
-import { hostFs, readAll, type ProjectFs } from '../disk/project-fs.ts';
+import { cacheKey } from '../disk/fs-place.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import { readAll, type ProjectFs } from '../disk/project-fs.ts';
 import { looksLikeSvg, sniffMime } from '../disk/sniff.ts';
 import { ICON_EXTENSION_BY_MIME } from './project-files.ts';
 
 // `.idea/.name` holds one line. A file that is bigger is not that file.
-const NAME_MAX_BYTES = 4 * 1024;
+export const NAME_MAX_BYTES = 4 * 1024;
 const NAME_MAX_CHARS = 64;
 
 // A folder is not re-read on every list; an icon dropped in by hand shows up within this window.
@@ -16,7 +18,7 @@ const DERIVE_TTL_MS = 5 * 60 * 1000;
 // Only the `index.html` at the root is scanned, and only this far in: the head is at the top.
 const HTML_SCAN_BYTES = 16 * 1024;
 
-const IDEA_NAME_FILE = '.idea/.name';
+export const IDEA_NAME_FILE = '.idea/.name';
 
 /*
  * Where a project may declare its icon, best first. Ours comes before the editors' because it is
@@ -124,7 +126,7 @@ export interface ImageFile extends StampedFile {
 /* The whole of a jailed file, read on the file system it lies on, or null when it is gone or past `maxBytes`. */
 async function bytesOf(fs: ProjectFs, path: string, maxBytes: number): Promise<Uint8Array | null> {
     try {
-        return fs.key === hostFs.key ? await readFile(path) : await readAll(fs, path, maxBytes);
+        return fs.place.kind === 'machine' ? await readFile(path) : await readAll(fs, path, maxBytes);
     } catch {
         return null;
     }
@@ -135,7 +137,7 @@ async function bytesOf(fs: ProjectFs, path: string, maxBytes: number): Promise<U
  * is refused after `realpath`, so a repository cannot hand the daemon someone's private key.
  */
 async function jailedFile(folder: string, candidate: string, fs: ProjectFs = hostFs): Promise<StampedFile | null> {
-    if (fs.key !== hostFs.key) {
+    if (fs.place.kind !== 'machine') {
         return jailedFileOn(fs, folder, candidate);
     }
     if (candidate.includes('\0') || isAbsolute(candidate)) {
@@ -268,7 +270,8 @@ async function iconFromHtml(folder: string, fs: ProjectFs): Promise<DerivedIcon 
     }
     let html: string;
     try {
-        const head = fs.key === hostFs.key ? (await readFile(file.path)).subarray(0, HTML_SCAN_BYTES) : await fs.read(file.path, { length: HTML_SCAN_BYTES });
+        const head =
+            fs.place.kind === 'machine' ? (await readFile(file.path)).subarray(0, HTML_SCAN_BYTES) : await fs.read(file.path, { length: HTML_SCAN_BYTES });
         html = Buffer.from(head).toString('utf8');
     } catch {
         return null;
@@ -303,10 +306,15 @@ export async function readIdeaName(folder: string, fs: ProjectFs = hostFs): Prom
     }
     let text: string;
     try {
-        text = fs.key === hostFs.key ? await readFile(file.path, 'utf8') : new TextDecoder().decode(await readAll(fs, file.path, NAME_MAX_BYTES));
+        text = fs.place.kind === 'machine' ? await readFile(file.path, 'utf8') : new TextDecoder().decode(await readAll(fs, file.path, NAME_MAX_BYTES));
     } catch {
         return null;
     }
+    return ideaNameIn(text);
+}
+
+/* The name in the text of an `.idea/.name`. */
+export function ideaNameIn(text: string): string | null {
     for (const line of text.split(/\r?\n/)) {
         // A name ends up in a window title and a menu row, so control characters go first.
         const cleaned = [...line]
@@ -327,7 +335,7 @@ export async function readIdeaName(folder: string, fs: ProjectFs = hostFs): Prom
  */
 export async function deriveIdentity(folder: string, fs: ProjectFs = hostFs): Promise<DerivedIdentity> {
     try {
-        const isFolder = fs.key === hostFs.key ? (await stat(folder)).isDirectory() : (await fs.stat(folder)).kind === 'directory';
+        const isFolder = fs.place.kind === 'machine' ? (await stat(folder)).isDirectory() : (await fs.stat(folder)).kind === 'directory';
         if (!isFolder) {
             return EMPTY;
         }
@@ -355,9 +363,9 @@ export class IdentityCache {
     private readonly ttlMs: number;
     private readonly now: () => number;
     // Only its path flavor counts: the machine's folders are keyed in it, a folder inside in POSIX whatever it is.
-    private readonly machine: Pick<ProjectFs, 'key' | 'path'>;
+    private readonly machine: Pick<ProjectFs, 'place' | 'path'>;
 
-    constructor(ttlMs: number = DERIVE_TTL_MS, now: () => number = Date.now, machine: Pick<ProjectFs, 'key' | 'path'> = hostFs) {
+    constructor(ttlMs: number = DERIVE_TTL_MS, now: () => number = Date.now, machine: Pick<ProjectFs, 'place' | 'path'> = hostFs) {
         this.ttlMs = ttlMs;
         this.now = now;
         this.machine = machine;
@@ -365,7 +373,7 @@ export class IdentityCache {
 
     async resolve(folder: string, fs: ProjectFs = hostFs): Promise<DerivedIdentity> {
         const path = this.normalizeKey(folder, fs);
-        const key = entryKey(fs, path);
+        const key = cacheKey(fs.place, path);
         const cached = this.entries.get(key);
         if (cached && this.now() - cached.at < this.ttlMs) {
             return cached.identity;
@@ -390,17 +398,12 @@ export class IdentityCache {
         }
     }
 
-    private normalizeKey(folder: string, fs: Pick<ProjectFs, 'key'>): string {
-        if (fs.key !== hostFs.key) {
+    private normalizeKey(folder: string, fs: Pick<ProjectFs, 'place'>): string {
+        if (fs.place.kind !== 'machine') {
             return posix.resolve(folder);
         }
         const paths = this.machine.path;
         const path = paths.resolve(folder);
         return path.length > 1 && path.endsWith(paths.sep) ? path.slice(0, -1) : path;
     }
-}
-
-/* The machine's folders by their path alone, as always; a folder inside by its instance and its path there. */
-function entryKey(fs: ProjectFs, path: string): string {
-    return fs.key === hostFs.key ? path : `${fs.key}\0${path}`;
 }

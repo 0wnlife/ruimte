@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { CodedError } from '@adecore/agents';
 import { bestEffort } from '../best-effort.ts';
 import { copyOut } from '../disk/copy-out.ts';
+import { cacheKey } from '../disk/fs-place.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 
 // A copy a person reveals, previews or puts on the clipboard; past this it goes to the project's own files panel instead.
@@ -48,7 +49,7 @@ export class InsideCopies {
     /* The copy of `real` inside `fs`, a kept one while the file there is unchanged and the copy still on the machine. */
     async copy(fs: ProjectFs, real: string): Promise<string> {
         const { kind, size, mtimeMs } = await fs.stat(real);
-        const key = `${fs.key}\0${real}`;
+        const key = cacheKey(fs.place, real);
         const version = `${kind}:${size}:${mtimeMs}`;
         const kept = this.kept.get(key);
         // A folder is copied again every time: its own mtime says nothing of a file deeper in it.

@@ -39,7 +39,7 @@ import { Uploads, uploadedText } from '../fs/uploads.ts';
 import type { FolderWatcher } from '../fs/watch.ts';
 import { refuseOutside } from '../fs/within.ts';
 import { narrowTo, writeTextFile, type WriteBoundary } from '../fs/write.ts';
-import { cachedRepos } from '../git/repo-cache.ts';
+import { cachedRepos } from '../git/machine.ts';
 import type { FileMove, LanguageHost } from '../language/host.ts';
 import type { Timers } from '../timers.ts';
 import type { ClientConnection } from '../wire.ts';

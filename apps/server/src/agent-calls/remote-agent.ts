@@ -1,7 +1,7 @@
 import { ToolRefusal } from '@adecore/agents/context';
 import { field, type AgentHost } from './host.ts';
 import { checkCwd, storedCwd } from './project-paths.ts';
-import { projectFsOf } from './project-place.ts';
+import { onProjectFs, projectFsOf } from './project-place.ts';
 
 interface RemoteTarget {
     machineId: string;
@@ -22,7 +22,7 @@ function machineLines(machines: ReturnType<NonNullable<AgentHost['remote']>['mac
  */
 export function resolveMachine(host: Pick<AgentHost, 'remote' | 'projects'>, projectId: string, name: string): RemoteTarget {
     // The checkout that goes along is made with git on this machine, where the path of a project inside an environment is another folder.
-    if (projectFsOf(host.projects, projectId).key !== 'machine') {
+    if (projectFsOf(host.projects, projectId).place.kind !== 'machine') {
         throw new ToolRefusal(
             'project-inside',
             'This project lives inside an environment, and an agent on another machine works only for a project on this machine; leave out machine'
@@ -95,5 +95,6 @@ export async function sourceCheckout(
     if (cwd === undefined) {
         return place.folder;
     }
-    return await checkCwd(place.folder, cwd, (folder) => host.checkouts.paths(folder)).catch(() => place.folder);
+    const fs = projectFsOf(host.projects, place.projectId);
+    return await onProjectFs(fs, () => checkCwd(place.folder, cwd, (folder) => host.checkouts.paths(folder), fs)).catch(() => place.folder);
 }

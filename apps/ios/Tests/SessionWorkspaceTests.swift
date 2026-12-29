@@ -144,6 +144,8 @@ final class SessionWorkspaceTests: XCTestCase {
         XCTAssertEqual(
             fixture.wire.payloads(of: .sessionCreate).map { $0.text("cwd") },
             ["C:\\Users\\bas\\worktrees\\x", "C:\\project/packages/app", "C:\\project"])
+        XCTAssertEqual(
+            Set(fixture.wire.payloads(of: .sessionCreate).map { $0.text("projectId") }), [workspace.projectID])
     }
 
     @MainActor func testATerminalWhoseHeldCommandCannotBeReadDoesNotOpenAsIfItHeldNone() async {

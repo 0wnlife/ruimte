@@ -48,10 +48,11 @@ import {
 } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
+import { hostFs } from '../disk/host-fs.ts';
 import { INSIDE_TRASH, sweepInsideTrash } from '../disk/inside-trash.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import { pathsOf } from '../disk/path-flavor.ts';
-import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
 import {
     insideWorktreeRoot,
     insideWorktreeRootsOf,
@@ -471,6 +472,14 @@ export class ProjectStore {
     locationOf(projectId: string): (InsideLocation & { title: string }) | null {
         const location = this.registry.cached().find((entry) => entry.projectId === projectId)?.location;
         return location == null ? null : { environment: location.environment, instance: location.instance, title: location.title };
+    }
+
+    /*
+     * The folder of a project on the machine, for what reads or runs only here; null for one that lives in an
+     * environment, whose path names a folder there and may be another one here.
+     */
+    machineFolderOf(projectId: string): string | null {
+        return this.locationOf(projectId) === null ? this.index.folderOf(projectId) : null;
     }
 
     /* Every project that lives in an environment, from the registry as last read. */
@@ -1847,10 +1856,10 @@ export class ProjectStore {
             await removeTree(fs, dir);
             return false;
         }
-        const kept = (await existsIn(fs, dir)) ? await fs.list(dir) : [];
-        for (const { path, name } of kept) {
+        const kept = (await existsIn(fs, dir)) ? await fs.names(dir) : [];
+        for (const { name } of kept) {
             if (name !== INSIDE_TRASH) {
-                await removeTree(fs, path);
+                await removeTree(fs, fs.path.join(dir, name));
             }
         }
         if (kept.some(({ name }) => name === INSIDE_TRASH)) {

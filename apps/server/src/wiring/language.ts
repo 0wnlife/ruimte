@@ -57,7 +57,7 @@ export async function wireLanguage({
         findProgram: seams.language.findProgram,
         watch: { seams: watches },
         // The servers run on the machine, so a project inside an environment has none yet; its path there is no folder here.
-        folderOf: (projectId) => (projects.locationOf(projectId) === null ? projects.index.folderOf(projectId) : null),
+        folderOf: (projectId) => projects.machineFolderOf(projectId),
         holders: (projectId) => projects.holdersOf(projectId),
         machineHome,
         // A compiled daemon ignores local sources and installs the pinned native releases.
@@ -73,6 +73,7 @@ export async function wireLanguage({
         repositoryOf: seams.git.repositoryOf,
         locate: (chatId) => projects.index.locate(chatId),
         folderOf: (projectId) => projects.index.folderOf(projectId),
+        fsOf: (projectId) => (projects.locationOf(projectId) === null ? null : projects.fsOf(projectId)),
         projectIds: () => projects.index.projectIds(),
         holders: (projectId) => projects.holdersOf(projectId),
         chat: (chatId) => provenanceChat(agents.chats, chatId)

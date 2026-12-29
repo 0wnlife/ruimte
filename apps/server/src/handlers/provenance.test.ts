@@ -53,6 +53,7 @@ beforeEach(async () => {
     await mkdir(home, { recursive: true });
     await mkdir(project);
     service = new ProvenanceService({
+        fsOf: () => null,
         home,
         locate: () => ({ projectId: 'p1', folder: project }),
         folderOf: (projectId) => (projectId === 'p1' ? project : null),
@@ -105,6 +106,7 @@ describe('provenance.read', () => {
 
     test('refuses what belongs to the state of the machine, even from a project that holds the home', async () => {
         service = new ProvenanceService({
+            fsOf: () => null,
             home,
             locate: () => null,
             folderOf: () => root,

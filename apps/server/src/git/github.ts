@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
-import { GitError, streamWithTimeout, type GitResult } from './run.ts';
+import { type GitResult } from './executor.ts';
+import { GitError, streamWithTimeout } from './run.ts';
 
 // `gh` talks to the network, and a login prompt that cannot be answered would wait for ever.
 const GH_TIMEOUT_MS = 30_000;

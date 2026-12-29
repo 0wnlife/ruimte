@@ -1,8 +1,9 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkCwd } from '../agent-calls/project-paths.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
+import { test } from '../testing/machine-test.ts';
 import { GitError, type GitErrorCode } from './run.ts';
 import { checkoutHost } from './worktree-host.ts';
 import type { WorktreeSets } from './worktree-sets.ts';

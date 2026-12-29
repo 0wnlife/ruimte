@@ -5,7 +5,7 @@ import { CodedError } from '@adecore/agents';
 import { fileExists } from '@adecore/utils/fs';
 import { PROJECT_DIR, type FsBrowseResult } from '@ruimte/contracts';
 import { isDirectory } from '../disk/is-directory.ts';
-import type { FsEntry } from '../disk/project-fs.ts';
+import type { FsName } from '../disk/project-fs.ts';
 import { PROJECT_FILE } from '../projects/project-files.ts';
 import { insidePath, judgeRead, type InsidePlace } from './inside-place.ts';
 import { classifyEntry } from './visibility.ts';
@@ -124,9 +124,9 @@ export async function browseInside(
     const parentPath = wholeDirectory ? target : posix.dirname(target);
     const prefix = wholeDirectory ? '' : posix.basename(target).toLowerCase();
     await judgeRead(place, parentPath);
-    let listed: FsEntry[];
+    let listed: FsName[];
     try {
-        listed = await place.fs.list(parentPath, { depth: 1, hidden: true });
+        listed = await place.fs.names(parentPath);
     } catch {
         const found = await place.fs.stat(parentPath).catch(() => null);
         return { parentPath, entries: [], exists: found?.kind === 'directory' };

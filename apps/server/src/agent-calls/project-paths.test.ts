@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProjectContent } from '@ruimte/contracts';
+import { hostFs } from '../disk/host-fs.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import type { AgentHost } from './host.ts';
 import { checkCwd, checkInsideFile, checkPath, checkDevicePath, readPromptFile, readResultFile, startCwdGuard, storedCwd } from './project-paths.ts';
@@ -132,7 +134,7 @@ describe('startCwdGuard', () => {
 });
 
 describe('the paths of a project inside an environment', () => {
-    const inside = new FakeProjectFs({ key: 'test/box/one' }).seed({
+    const inside = new FakeProjectFs({ place: placeInside({ environment: 'test/box', instance: 'one' }) }).seed({
         '/workspaces/app/src/main.ts': 'main',
         '/workspaces/app/prompt.md': 'do the work',
         '/workspaces/worktree/app/feature/result.md': 'done',
@@ -165,6 +167,6 @@ describe('the paths of a project inside an environment', () => {
         const here = { projectId: 'here', folder: '/home/me/app' };
 
         expect(callerFilesOf(projects, 'agent', there)).toEqual({ ...there, fs: inside });
-        expect(callerFilesOf(projects, 'agent', here).fs.key).toBe('machine');
+        expect(callerFilesOf(projects, 'agent', here).fs).toBe(hostFs);
     });
 });

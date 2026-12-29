@@ -300,7 +300,7 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
         }
     });
     const skills = async ({ projectId, provider, account }: RoutineSkillsPayload): Promise<RoutineSkillsResult> => {
-        const folder = project.index.folderOf(projectId);
+        const folder = project.machineFolderOf(projectId);
         if (folder === null) {
             throw new RoutineError('project-not-found', `No project ${projectId} on this machine`);
         }

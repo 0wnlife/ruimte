@@ -1,7 +1,8 @@
 import { fileExists } from '@adecore/utils/fs';
 import { initialIconOf, type ProjectIcon, type ProjectNameSource, type ProjectSetIconPayload, type ProjectSummary } from '@ruimte/contracts';
+import { hostFs } from '../disk/host-fs.ts';
 import { pathsOf } from '../disk/path-flavor.ts';
-import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
 import { insideWorktreeRootsOf, locationKey, type InsideLocation, type ProjectFsSource } from '../environments/location.ts';
 import { existsIn } from './project-disk.ts';
 import { documentPathInFolder, removeIconFiles, writeIconFile } from './project-files.ts';

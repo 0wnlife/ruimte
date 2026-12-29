@@ -1,6 +1,7 @@
 import { posix } from 'node:path';
 import { CodedError } from '@adecore/agents';
-import { ProjectFsError, type ProjectFs } from '../disk/project-fs.ts';
+import { ProjectFsError } from '../disk/fs-error.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
 import { insideWorktreeRootsOf, LocationNotReady, type InsideLocation, type WorktreeRootOf } from '../environments/location.ts';
 import { errorText } from '../error-text.ts';
 import { stateRefusal } from './write.ts';

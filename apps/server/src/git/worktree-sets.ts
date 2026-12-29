@@ -1,10 +1,12 @@
 import type { GitRepo, UncopiedFile, WorktreeSet } from '@ruimte/contracts';
-import { ProjectFsError } from '../disk/project-fs.ts';
+import { orAbsent } from '../disk/fs-error.ts';
+import type { FsName } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
 import { folderKey } from './checkpoints.ts';
+import { currentGit, gitInside, gitPaths, gitWithin } from './executor.ts';
 import { makeNewRepoFolder, makeRepoFolder, removeEmptyRepoFolder, removeRepoTree } from './repo-files.ts';
 import { MAX_REPOS } from './repos.ts';
-import { currentGit, GitError, gitInside, gitPaths, gitWithin, verifyRev } from './run.ts';
+import { GitError, verifyRev, whenGitFails } from './run.ts';
 import type { WorktreeAgents } from './worktree-merge.ts';
 import type { WorktreeSetMember, WorktreeSetRecord } from './worktree-set-register.ts';
 import { freeBranch, hasWork, safeName, stopOrRefuse, workSentence, type Worktrees } from './worktrees.ts';
@@ -71,6 +73,10 @@ export class WorktreeSets {
             }
 
             const checkout = await this.worktrees.checkoutOf(repo.path).catch((e: unknown) => {
+                if (!(e instanceof GitError)) {
+                    throw e;
+                }
+
                 console.warn(`Reading the repository ${repo.path} for a worktree set failed:`, errorText(e));
 
                 return null;
@@ -173,7 +179,7 @@ export class WorktreeSets {
         const taken = new Set<string>();
 
         for (const member of joining) {
-            (await this.worktrees.branches(member.main).catch(() => [])).forEach((name) => taken.add(name));
+            (await this.worktrees.branches(member.main).catch(whenGitFails<string[]>([]))).forEach((name) => taken.add(name));
         }
 
         for (const record of (await this.worktrees.sets.read(folder)).values()) {
@@ -375,15 +381,15 @@ async function looseFiles(top: string, members: readonly WorktreeSetMember[]): P
             return;
         }
 
-        const entries = await currentGit()
-            .fs.list(folder)
-            .catch((e: unknown) => {
-                if (!(e instanceof ProjectFsError && e.code === 'not-found')) {
-                    unreadable.push(folder);
-                }
+        let entries: FsName[];
 
-                return [];
-            });
+        try {
+            entries = (await orAbsent(currentGit().fs.names(folder))) ?? [];
+        } catch {
+            unreadable.push(folder);
+
+            return;
+        }
 
         for (const entry of entries) {
             if (entry.kind === 'directory') {

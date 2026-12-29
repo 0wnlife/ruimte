@@ -42,6 +42,7 @@ import { OPENING_OFF_CANVAS, canvasFor, canvasLines } from '../canvas/canvases.t
 import { MAX_CANVAS_NODES, NEW_NODE, canvasFull, newNode, nodeLines, nodesNamed, withoutNodes } from '../canvas/nodes.ts';
 import { groupMembers, placeFree, placeInGroup, placeTeam } from '../canvas/placement.ts';
 import { designTaskNote } from '../context/context-note.ts';
+import { storedPlace } from '../disk/fs-place.ts';
 import type { ProjectFs } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
 import type { WorktreeWant } from '../git/worktree-host.ts';
@@ -64,7 +65,7 @@ function kindOf(starts: Pick<AgentStartHost, 'provider'>, role: TeamRole): 'chat
  * file system it is on, since a path inside can equal a folder here and the one says nothing about the other.
  */
 function placedPath(path: string | undefined, fs: ProjectFs): PlacedFolder | undefined {
-    return path === undefined ? undefined : { path, place: fs.key };
+    return path === undefined ? undefined : { path, place: storedPlace(fs.place) };
 }
 
 /*

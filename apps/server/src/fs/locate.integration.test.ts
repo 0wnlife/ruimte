@@ -2,7 +2,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { NO_MACHINE_HOME } from '../disk/machine-home.ts';
-import { cachedRepos, forgetRepos } from '../git/repo-cache.ts';
+import { cachedRepos } from '../git/machine.ts';
+import { forgetRepos } from '../git/repo-cache.ts';
 import { gitIn, initRepo, repoTemplate, type RepoTemplate } from '../git/test-repo.ts';
 import { locateFile } from './locate.ts';
 import { forgetSearchCache, listSearchableFiles, searchFiles } from './search.ts';

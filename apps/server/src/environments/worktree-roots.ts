@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { z } from 'zod';
+import type { PlaceKey } from '../disk/place-key.ts';
 import { JsonFileStore } from '../json-file-store.ts';
 import { insideWorktreeRoot, type WorktreeRootOf } from './location.ts';
 
@@ -16,7 +17,7 @@ export const WORKTREE_PROBE_SCRIPT =
     'p="$r"; while [ ! -e "$p" ]; do p=$(dirname -- "$p"); done; ' +
     'if [ -d "$p" ] && [ -w "$p" ]; then echo writable; else echo refused; fi; done';
 
-// Per instance (`<environment>/<instance>`), each folder's worktree root, as it was decided once.
+// Per instance (`locationKey`), each folder's worktree root, as it was decided once.
 const RootsSchema = z.record(z.string(), z.record(z.string(), z.string()));
 type Roots = z.infer<typeof RootsSchema>;
 
@@ -48,7 +49,7 @@ export class InsideWorktreeRoots {
      * the user processes run as). A probe that fails, a folder that is not there and an answer not understood decide
      * nothing, so the next time asks again. `home` is that user's home inside.
      */
-    async decide(place: string, paths: readonly string[], home: string, probe: (args: string[]) => Promise<string>): Promise<void> {
+    async decide(place: PlaceKey, paths: readonly string[], home: string, probe: (args: string[]) => Promise<string>): Promise<void> {
         const undecided = [...new Set(paths.map((path) => posix.resolve(path)))].filter((folder) => this.roots[place]?.[folder] === undefined);
 
         if (undecided.length === 0) {

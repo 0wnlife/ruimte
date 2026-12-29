@@ -1,15 +1,21 @@
 import { ToolRefusal } from '@adecore/agents/context';
-import { isWithin } from '@adecore/utils/path';
 import { worktreeDiffOutput, type ActionHandlers, type ActionOutput } from '@ruimte/actions';
 import { designNodeChats, isCanvasView, isChatNode, type MergeHook, type ProjectContent, type Worktree } from '@ruimte/contracts';
 import { field, orNote, type AgentHost } from '../agent-calls/host.ts';
+import { onProjectFs, projectFsOf } from '../agent-calls/project-place.ts';
 import { errorText } from '../error-text.ts';
+import { gitWithin } from '../git/executor.ts';
 import { GitError } from '../git/run.ts';
-import type { RepoWorktree, WorktreeHost } from '../git/worktree-host.ts';
+import type { InPlace, RepoWorktree, WorktreeHost } from '../git/worktree-host.ts';
 import { hostService, requireChatCaller, type ServerActionContext } from './context.ts';
 
 function worktreeHostOf(context: ServerActionContext): WorktreeHost {
     return hostService(context, 'worktrees', 'not-a-repository', 'This machine has no git to read worktrees with');
+}
+
+/* Runs work with git where the caller's project lives, asked again at every call, so an instance that restarted since is the one it reaches. */
+function placeOf({ host, place }: ServerActionContext): InPlace {
+    return async (work) => await onProjectFs(projectFsOf(host.projects, place.projectId), work);
 }
 
 /* The worktrees of every repository of the caller's project, refusing a project that holds none. */
@@ -47,7 +53,7 @@ function nodesIn(content: ProjectContent, worktree: Worktree): string[] {
                 continue;
             }
             const folders = [node.cwd, ...designNodeChats(node).map((chat) => chat.node.cwd)];
-            if (folders.some((cwd) => cwd !== undefined && isWithin(worktree.path, cwd))) {
+            if (folders.some((cwd) => cwd !== undefined && gitWithin(worktree.path, cwd))) {
                 ids.add(node.id);
             }
         }
@@ -183,7 +189,7 @@ function openedBy(host: AgentHost, caller: string, nodeId: string): boolean {
     return host.lineage.madeBy(nodeId) === caller;
 }
 
-export const worktreeActions: ActionHandlers<ServerActionContext> = {
+const handlers: Required<Pick<ActionHandlers<ServerActionContext>, 'worktree.list' | 'worktree.diff' | 'worktree.merge'>> = {
     'worktree.list': async (_input, { context }) => {
         const { content, worktrees } = await worktreesOf(context);
         const several = severalRepos(worktrees);
@@ -269,7 +275,7 @@ export const worktreeActions: ActionHandlers<ServerActionContext> = {
                         )
                 );
 
-                const answer = await merges.propose(actor.id, merge, hooks);
+                const answer = await merges.propose(actor.id, merge, hooks, placeOf(context));
 
                 return {
                     output: {
@@ -290,4 +296,10 @@ export const worktreeActions: ActionHandlers<ServerActionContext> = {
         const result = await merges.merge(merge);
         return { output: { branch, into: result.into ?? null, strategy, summary: result.summary, tests: testsOf(found) } };
     }
+};
+
+export const worktreeActions: ActionHandlers<ServerActionContext> = {
+    'worktree.list': (input, run) => placeOf(run.context)(async () => await handlers['worktree.list'](input, run)),
+    'worktree.diff': (input, run) => placeOf(run.context)(async () => await handlers['worktree.diff'](input, run)),
+    'worktree.merge': (input, run) => placeOf(run.context)(async () => await handlers['worktree.merge'](input, run))
 };

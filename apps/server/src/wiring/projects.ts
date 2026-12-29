@@ -5,7 +5,7 @@ import { bestEffort } from '../best-effort.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import { errorText } from '../error-text.ts';
 import { HeldDesignPages } from '../fs/held-design-pages.ts';
-import { isTrackedPath } from '../git/ignore.ts';
+import { isTrackedPath } from '../git/machine.ts';
 import { DiagramStore } from '../projects/diagram-store.ts';
 import { DrawingStore } from '../projects/drawing-store.ts';
 import { projectOverlays } from '../projects/overlays.ts';
@@ -147,7 +147,7 @@ export async function wireProjects({ home, machineId, machineHome, stores, agent
     };
     const store = seams.projectStore({ home, links, overlays });
     // Built before the projects, so a project that lives in an environment reaches its files through it from the first read.
-    store.useFiles(later.environments().environments);
+    store.useFiles(later.environments().environments.files);
     await store.hiddenAgents.load();
     await store.remote.load();
     await store.peers.load();

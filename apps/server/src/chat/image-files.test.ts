@@ -3,6 +3,7 @@ import { chmod, link, mkdir, readFile, readdir, realpath, rm, stat, symlink, wri
 import { join } from 'node:path';
 import { MachineHome } from '../disk/machine-home.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { ChatImageFiles } from './image-files.ts';
 
@@ -133,7 +134,10 @@ const INSIDE = '/workspaces/app';
 
 async function insideFixture() {
     const { home, source, payload } = await fixture();
-    const fs = new FakeProjectFs({ key: 'ext/box/c1' }).seed({ [`${INSIDE}/package.json`]: '{}', [`${INSIDE}/.git/HEAD`]: 'ref\n' });
+    const fs = new FakeProjectFs({ place: placeInside({ environment: 'ext/box', instance: 'c1' }) }).seed({
+        [`${INSIDE}/package.json`]: '{}',
+        [`${INSIDE}/.git/HEAD`]: 'ref\n'
+    });
     await fs.mkdir(`${INSIDE}/assets`, { recursive: true });
     await fs.mkdir(`${INSIDE}/.ruimte`, { recursive: true });
     const refused: string[] = [];
@@ -149,7 +153,7 @@ async function insideFixture() {
 }
 
 function namesIn(fs: FakeProjectFs, folder: string): Promise<string[]> {
-    return fs.list(folder).then((entries) => entries.map((entry) => entry.name));
+    return fs.names(folder).then((entries) => entries.map((entry) => entry.name));
 }
 
 describe('ChatImageFiles for a project inside an environment', () => {

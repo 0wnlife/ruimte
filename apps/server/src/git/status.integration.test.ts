@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, spyOn } from 'bun:test';
 import * as fs from 'node:fs/promises';
 import { readFile, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { GIT_STATUS_MAX_FILES, GitStatusSchema } from '@ruimte/contracts';
+import { beforeEach, test } from '../testing/machine-test.ts';
 import { diffCommit, diffFile } from './diff.ts';
 import { forgetBase, mergeBaseWith, readStatusAt } from './status.ts';
 import { gitIn, initRepo, repoPerTest } from './test-repo.ts';

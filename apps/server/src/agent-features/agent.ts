@@ -31,8 +31,8 @@ export const agentFeature = defineAgentFeature({
             titleFor: (id) => store.index.titleFor(id),
             lineage,
             hiddenAgents: store.hiddenAgents,
-            worktrees: git.worktrees,
-            checkpoints: agents.checkpoints
+            worktrees: git.placed.worktrees,
+            checkpoints: git.placed.checkpoints
         });
 
         return {

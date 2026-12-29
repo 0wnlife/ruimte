@@ -21,7 +21,7 @@ class LinkedFs extends FakeProjectFs {
 let fs: LinkedFs;
 
 async function namesInTrash(): Promise<string[]> {
-    return (await fs.list(TRASH, { depth: 2 })).filter(({ kind }) => kind === 'file').map(({ name }) => name);
+    return (await fs.list(TRASH, { depth: 2 })).entries.filter(({ kind }) => kind === 'file').map(({ name }) => name);
 }
 
 beforeEach(() => {

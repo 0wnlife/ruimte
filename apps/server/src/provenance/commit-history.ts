@@ -1,4 +1,5 @@
-import { FIELD, git, runGit } from '../git/run.ts';
+import { git, runGit } from '../git/machine.ts';
+import { FIELD } from '../git/run.ts';
 
 /* A move of HEAD longer than this is history that came in, not the work of one turn or worktree. */
 const MAX_LISTED = 500;

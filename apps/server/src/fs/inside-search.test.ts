@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { MAX_LIST_ENTRIES, ProjectFsError, type FsEntry, type ListOptions, type SpawnResult } from '../disk/project-fs.ts';
+import { ProjectFsError } from '../disk/fs-error.ts';
+import { MAX_LIST_ENTRIES, type FsName, type SpawnResult } from '../disk/project-fs.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import type { InsidePlace } from './inside-place.ts';
 import { grepInside, searchInside } from './inside-search.ts';
@@ -10,21 +12,21 @@ function ran(stdout: string, code = 0): SpawnResult {
     return { code, stdout: new TextEncoder().encode(stdout), stderr: '' };
 }
 
-/* A guest without git and ripgrep that hands out at most `MAX_LIST_ENTRIES` a call, as the real one does, and may end or tell of a read. */
+/* A guest without git and ripgrep, which may end or tell of a read. */
 class BareGuest extends FakeProjectFs {
     ended = false;
     readonly listed: string[] = [];
     onRead: (path: string) => void = () => undefined;
 
     constructor(name: string) {
-        super({ key: `ext/box/${name}`, spawn: () => ran('', 127) });
+        super({ place: placeInside({ environment: 'ext/box', instance: name }), spawn: () => ran('', 127) });
     }
 
-    override async list(dir: string, options: ListOptions = {}): Promise<FsEntry[]> {
+    override async names(dir: string): Promise<FsName[]> {
         this.refuseWhenEnded();
         this.listed.push(dir);
 
-        return super.list(dir, { ...options, limit: Math.min(options.limit ?? MAX_LIST_ENTRIES, MAX_LIST_ENTRIES) });
+        return super.names(dir);
     }
 
     override async read(path: string, options?: { offset?: number; length?: number }): Promise<Uint8Array> {
@@ -53,11 +55,11 @@ describe('a search inside an environment without git or ripgrep', () => {
         expect(fs.listed).toEqual([FOLDER, `${FOLDER}/src`]);
     });
 
-    test('says that it is cut short when a folder holds more than one listing hands out', async () => {
+    test('finds what is in a folder that holds more than one listing hands out', async () => {
         const many = Object.fromEntries(Array.from({ length: MAX_LIST_ENTRIES + 1 }, (_, i) => [`${FOLDER}/file-${i}.txt`, '']));
         const fs = new BareGuest('many').seed(many);
 
-        expect((await searchInside(placeOn(fs), FOLDER, 'file')).truncated).toBe(true);
+        expect(await searchInside(placeOn(fs), FOLDER, `file-${MAX_LIST_ENTRIES}`)).toEqual({ files: [`file-${MAX_LIST_ENTRIES}.txt`], truncated: false });
     });
 
     test('matches a regular expression too', async () => {
@@ -109,13 +111,13 @@ describe('a search inside an environment without git or ripgrep', () => {
 test('ripgrep inside reads dot files in a repository, as on the machine, and only there', async () => {
     const flagsIn = async (repository: boolean): Promise<string[]> => {
         const fs = new FakeProjectFs({
-            key: `ext/box/${repository ? 'repository' : 'folder'}`,
+            place: placeInside({ environment: 'ext/box', instance: repository ? 'repository' : 'folder' }),
             spawn: (argv) => (argv[0] === 'rg' ? ran('', 1) : repository ? ran(`${FOLDER}\n`) : ran('', 128))
         }).seed({ [`${FOLDER}/a.txt`]: '' });
 
         await grepInside(placeOn(fs), FOLDER, 'text');
 
-        return fs.spawned.find(({ argv }) => argv[0] === 'rg')!.argv;
+        return fs.ran.find(({ argv }) => argv[0] === 'rg')!.argv;
     };
 
     expect(await flagsIn(true)).toEqual(expect.arrayContaining(['--hidden', '--glob=!.git', '--glob=!.ruimte']));

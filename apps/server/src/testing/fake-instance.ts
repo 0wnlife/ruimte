@@ -1,9 +1,20 @@
-import { hostFs, ProjectFsError, type ProjectFs } from '../disk/project-fs.ts';
+import { ProjectFsError } from '../disk/fs-error.ts';
+import type { FsPlace } from '../disk/fs-place.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import type { PlaceKey } from '../disk/place-key.ts';
+import type { ProjectFs, WatchListener } from '../disk/project-fs.ts';
 import { insideWorktreeRoot, LocationNotReady, locationKey, type InsideLocation, type ProjectFsSource } from '../environments/location.ts';
 import { FakeProjectFs } from './fake-project-fs.ts';
 
-/* One run of the file guest over what is inside: once it ended every call fails and no watch of it hears anything. */
+/* Where the files of an instance lie. */
+export function placeInside(location: InsideLocation, life = 1): FsPlace {
+    return { kind: 'environment', id: locationKey(location), life };
+}
+
+/* One run of the file guest over what is inside: once it ended every call fails, and each watch of it was told so. */
 function guestOver(inside: FakeProjectFs): { fs: ProjectFs; end(): void } {
+    const reason = (): ProjectFsError => new ProjectFsError('ended', 'the file guest ended');
+    const watches = new Map<WatchListener, () => void>();
     let ended = false;
     const fs = new Proxy(inside, {
         get: (target, name) => {
@@ -12,13 +23,31 @@ function guestOver(inside: FakeProjectFs): { fs: ProjectFs; end(): void } {
                 return member;
             }
             if (name === 'watch') {
-                return (root: string, options: { recursive: boolean }, onChange: (paths: string[]) => void) =>
-                    target.watch(root, options, (paths) => (ended ? undefined : onChange(paths)));
+                return (root: string, options: { recursive: boolean }, listener: WatchListener) => {
+                    const stop = target.watch(root, options, listener);
+
+                    watches.set(listener, stop);
+
+                    return () => {
+                        watches.delete(listener);
+                        stop();
+                    };
+                };
             }
-            return (...args: unknown[]) => (ended ? Promise.reject(new ProjectFsError('ended', 'the file guest ended')) : member.apply(target, args));
+            return (...args: unknown[]) => (ended ? Promise.reject(reason()) : member.apply(target, args));
         }
     });
-    return { fs, end: () => (ended = true) };
+    return {
+        fs,
+        end: () => {
+            ended = true;
+            for (const [listener, stop] of [...watches]) {
+                watches.delete(listener);
+                stop();
+                listener.onEnd(reason());
+            }
+        }
+    };
 }
 
 /*
@@ -31,12 +60,12 @@ export class FakeInstance implements ProjectFsSource {
     readonly prepared: string[] = [];
     readonly inside: FakeProjectFs;
     private guest: { fs: ProjectFs; end(): void };
-    private readonly key: string;
-    private readonly listeners = new Set<(key: string) => void>();
+    private readonly key: PlaceKey;
+    private readonly listeners = new Set<(key: PlaceKey) => void>();
 
     constructor(place: InsideLocation) {
         this.key = locationKey(place);
-        this.inside = new FakeProjectFs({ key: this.key });
+        this.inside = new FakeProjectFs({ place: placeInside(place) });
         this.guest = guestOver(this.inside);
     }
 
@@ -65,7 +94,7 @@ export class FakeInstance implements ProjectFsSource {
 
     readonly worktreeRootOf = (_place: string, path: string): string => insideWorktreeRoot(path);
 
-    onReadyChange(listener: (key: string) => void): () => void {
+    onReadyChange(listener: (key: PlaceKey) => void): () => void {
         this.listeners.add(listener);
         return () => this.listeners.delete(listener);
     }

@@ -11,7 +11,8 @@ import {
     type HostThread
 } from '@ruimte/contracts';
 import { ghError, type GhRunner } from '../../../git/github.ts';
-import { GitError, runGit } from '../../../git/run.ts';
+import { runGit } from '../../../git/machine.ts';
+import { GitError } from '../../../git/run.ts';
 import {
     HostError,
     type HostChangeQuery,

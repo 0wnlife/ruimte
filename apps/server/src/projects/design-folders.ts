@@ -1,7 +1,9 @@
 import { isRecord } from '@adecore/utils/record';
 import { designFolderOf, designPlaces, isSharedDesign, type DesignPlace } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
-import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
+import { orAbsent } from '../disk/fs-error.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
 import { bytesIn, existsIn, removeFile, textIn, writeWhole } from './project-disk.ts';
 import type { ViewSides } from './project-files.ts';
 
@@ -185,10 +187,10 @@ async function mergeFolder(fs: ProjectFs, from: string, to: string): Promise<voi
         return;
     }
 
-    for (const entry of await fs.list(from, { depth: 1 })) {
+    for (const entry of await fs.names(from)) {
         const source = fs.path.join(from, entry.name);
         const target = fs.path.join(to, entry.name);
-        const present = await fs.lstat(target).catch(() => null);
+        const present = await orAbsent(fs.lstat(target));
 
         if (present === null) {
             await fs.rename(source, target);

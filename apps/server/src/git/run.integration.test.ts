@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, expect, jest, test } from 'bun:test';
+import { expect, jest } from 'bun:test';
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { processAlive } from '../process-test-helpers.ts';
+import { afterEach, beforeEach, test } from '../testing/machine-test.ts';
 import { expectProcessTerminated, killFromPidFile } from './process-test-helpers.ts';
 import { streamCommand, streamWithTimeout } from './run.ts';
 

@@ -1,7 +1,10 @@
 import { posix } from 'node:path';
 import { FS_GREP_MAX_RESULTS, FS_SEARCH_MAX_RESULTS, type FsGrepMatch, type FsGrepResult, type FsSearchResult } from '@ruimte/contracts';
-import { MAX_LIST_ENTRIES, ProjectFsError, readAll, type FsEntry, type ProjectFs } from '../disk/project-fs.ts';
-import { gitExecutorOn, onGit, repositoryRoot } from '../git/run.ts';
+import { ProjectFsError } from '../disk/fs-error.ts';
+import { cacheKey, type FsPlace } from '../disk/fs-place.ts';
+import { readAll, type FsName, type ProjectFs } from '../disk/project-fs.ts';
+import { gitExecutorOn, onGit } from '../git/executor.ts';
+import { repositoryRoot } from '../git/run.ts';
 import { MAX_FILE_BYTES } from './grep-lines.ts';
 import { GrepThread } from './grep-thread.ts';
 import { grepResult, ripgrepFlags, toRegExp, type GrepOptions } from './grep.ts';
@@ -26,13 +29,16 @@ const LISTINGS_MAX = 32;
 // Without ripgrep inside every file is read through the port, which a big tree makes slow; past this many the answer is cut short.
 const READ_MAX_FILES = 5000;
 
+// Git or ripgrep inside that takes longer than this gives way to the walk.
+const SEARCH_TIMEOUT_MS = 30_000;
+
 type Listing = { files: string[]; truncated: boolean };
 
 const listings = new Map<string, { listing: Promise<Listing>; at: number }>();
 
 async function gitListing(fs: ProjectFs, cwd: string): Promise<string[] | null> {
     try {
-        const run = await fs.spawn(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd });
+        const run = await fs.spawn(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd, timeoutMs: SEARCH_TIMEOUT_MS });
 
         return run.code === 0
             ? new TextDecoder()
@@ -56,19 +62,17 @@ function refuseSilentGuest(e: unknown): void {
 async function walkListing(fs: ProjectFs, cwd: string): Promise<Listing> {
     const files: string[] = [];
     let folders = [cwd];
-    let truncated = false;
 
     for (let level = 0; level < WALK_MAX_DEPTH && folders.length > 0; level++) {
         const below: string[] = [];
 
         for (const folder of folders) {
-            const entries = await fs.list(folder).catch((e: unknown): FsEntry[] => {
+            const entries = await fs.names(folder).catch((e: unknown): FsName[] => {
                 refuseSilentGuest(e);
 
                 return [];
             });
 
-            truncated ||= entries.length >= MAX_LIST_ENTRIES;
             for (const { name, kind } of entries) {
                 if (classifyEntry(name) !== 'always') {
                     continue;
@@ -86,12 +90,12 @@ async function walkListing(fs: ProjectFs, cwd: string): Promise<Listing> {
         folders = below;
     }
 
-    return { files, truncated };
+    return { files, truncated: false };
 }
 
 /* The files a search of a folder inside walks, relative to it: what git keeps, or the walk that stands in for it. */
 export function listInsideFiles(fs: ProjectFs, cwd: string, now: () => number = Date.now): Promise<Listing> {
-    const key = `${fs.key}\0${cwd}`;
+    const key = cacheKey(fs.place, cwd);
     const cached = listings.get(key);
 
     listings.delete(key);
@@ -120,9 +124,11 @@ export function listInsideFiles(fs: ProjectFs, cwd: string, now: () => number = 
 }
 
 /* Drops every listing of an environment's folders, as a burst there may have changed what they hold. */
-export function forgetInsideListings(fsKey: string): void {
+export function forgetInsideListings(place: FsPlace): void {
+    const folders = cacheKey(place, '');
+
     for (const key of [...listings.keys()]) {
-        if (key.startsWith(`${fsKey}\0`)) {
+        if (key.startsWith(folders)) {
             listings.delete(key);
         }
     }
@@ -156,7 +162,7 @@ async function filesWithHits(fs: ProjectFs, cwd: string, query: string, options:
     try {
         const inRepository = (await onGit(gitExecutorOn(fs), () => repositoryRoot(cwd))) !== null;
         const args = ['rg', '--files-with-matches', '--null', ...ripgrepFlags(options, inRepository), '--', query, '.'];
-        const run = await fs.spawn(args, { cwd });
+        const run = await fs.spawn(args, { cwd, timeoutMs: SEARCH_TIMEOUT_MS });
 
         // 1 is no hit at all; anything above is ripgrep missing or refusing, which the walk answers instead.
         if (run.code > 1) {

@@ -3,23 +3,23 @@ import { posix, resolve } from 'node:path';
 import type { AgentLineageStore } from '@adecore/agents/coordination';
 import type { ChatProvider } from '@adecore/agents/providers';
 import { isWithin } from '@adecore/utils/path';
+import { isInside } from '../disk/paths.ts';
 import { locationKey, type InsideLocation } from '../environments/location.ts';
 import { openerOf } from '../opener.ts';
 
 /*
  * Where a folder lies: on the machine, or inside an instance of an environment under that instance's key (the
- * `ProjectFs.key` of its file guest, `locationKey`). A path inside can equal a folder here, so a record of a folder
+ * `storedPlace` of its file guest, `locationKey`). A path inside can equal a folder here, so a record of a folder
  * always names its place, and a folder of one place never answers for the same path in another.
  */
-export const MACHINE_PLACE = 'machine';
-
-export function placeOfLocation(location: InsideLocation | null): string {
-    return location === null ? MACHINE_PLACE : locationKey(location);
+export function placeOfLocation(location: InsideLocation | null): string | null {
+    return location === null ? null : locationKey(location);
 }
 
 /* A folder made from another machine's work, and the place it lies in. */
 export interface PlacedFolder {
-    place: string;
+    // Null for the machine.
+    place: string | null;
     path: string;
 }
 
@@ -29,7 +29,7 @@ interface UntrustedFoldersDeps {
     /* Where a chat or a terminal started, for the node that is one; null for none. */
     cwdOf(nodeId: string): string | null;
     /* The place the node's cwd lies in: inside the instance its project lives in, else the machine. Absent on a machine with no environments. */
-    placeOf?(nodeId: string): string;
+    placeOf?(nodeId: string): string | null;
 }
 
 function realOrSelf(path: string): string {
@@ -38,11 +38,6 @@ function realOrSelf(path: string): string {
     } catch {
         return resolve(path);
     }
-}
-
-function withinPosix(folder: string, path: string): boolean {
-    const relative = posix.relative(folder, path);
-    return relative === '' || (relative !== '..' && !relative.startsWith('../') && !posix.isAbsolute(relative));
 }
 
 /*
@@ -79,14 +74,13 @@ export class UntrustedFolders {
      * compared by their real paths; inside a path is POSIX and compared as it is, since a cwd there was resolved through
      * the instance's guest before anything started in it.
      */
-    inFolder(path: string, place: string = MACHINE_PLACE): boolean {
+    inFolder(path: string, place: string | null = null): boolean {
         const folders = this.deps.folders().filter((folder) => folder.place === place);
         if (folders.length === 0) {
             return false;
         }
-        if (place !== MACHINE_PLACE) {
-            const inside = posix.resolve(path);
-            return folders.some((folder) => withinPosix(posix.resolve(folder.path), inside));
+        if (place !== null) {
+            return folders.some((folder) => isInside(posix, folder.path, path));
         }
         const real = realOrSelf(path);
         return folders.some((folder) => isWithin(realOrSelf(folder.path), real));
@@ -98,7 +92,7 @@ export class UntrustedFolders {
             return true;
         }
         const cwd = this.deps.cwdOf(nodeId);
-        return cwd !== null && this.inFolder(cwd, this.deps.placeOf?.(nodeId) ?? MACHINE_PLACE);
+        return cwd !== null && this.inFolder(cwd, this.deps.placeOf?.(nodeId) ?? null);
     }
 }
 

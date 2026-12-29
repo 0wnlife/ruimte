@@ -16,7 +16,9 @@ import {
     sniffImageMime
 } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
-import { ProjectFsError, type FsStat, type ProjectFs } from '../disk/project-fs.ts';
+import { ProjectFsError } from '../disk/fs-error.ts';
+import { cacheKey } from '../disk/fs-place.ts';
+import type { FsStat, ProjectFs } from '../disk/project-fs.ts';
 import { realOrNull } from '../disk/real-path.ts';
 import { unlessMissing } from '../disk/unless-missing.ts';
 
@@ -250,7 +252,7 @@ export class ChatImageFiles {
      */
     private async saveIn(fs: ProjectFs, folder: string, attachment: ChatAttachment, payload: ChatImageSavePayload): Promise<ChatImageSaveResult> {
         const path = await destinationIn(fs, folder, payload.path);
-        const key = `${fs.key}\0${path}`;
+        const key = cacheKey(fs.place, path);
         if (this.writes.has(key)) {
             throw new ImageFileError('busy', 'This image destination is already being written');
         }

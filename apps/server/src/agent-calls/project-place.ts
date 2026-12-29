@@ -1,5 +1,6 @@
-import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
-import { gitExecutorOn, onGit } from '../git/run.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
+import { gitExecutorOn, onGit } from '../git/executor.ts';
 import type { IndexedPlace } from '../projects/project-index.ts';
 import type { ProjectHost } from './host.ts';
 
@@ -17,7 +18,7 @@ export function projectFsOf(projects: Pick<ProjectHost, 'fsOf'>, projectId: stri
  * there, under its worktree root inside, never on the machine at the same path.
  */
 export function onProjectFs<T>(fs: ProjectFs, work: () => T): T {
-    return fs.key === 'machine' ? work() : onGit(gitExecutorOn(fs), work);
+    return onGit(gitExecutorOn(fs), work);
 }
 
 /*

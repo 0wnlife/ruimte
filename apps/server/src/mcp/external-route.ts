@@ -8,6 +8,7 @@ import type { AgentHost } from '../agent-calls/host.ts';
 import { projectFsOf } from '../agent-calls/project-place.ts';
 import { AgentFiles } from '../agent-files/files.ts';
 import type { ArtifactUploads } from '../agent-files/uploads.ts';
+import { onMachine } from '../git/executor.ts';
 import { externalPlace } from '../tools/external-reach.ts';
 import type { Tool as KitTool } from '../tools/tool.ts';
 import { VERSION } from '../version.ts';
@@ -99,11 +100,16 @@ export async function callExternalTool(
                 }
 
                 // A project inside an environment has its files there, which mean other files on the machine.
-                if (projectFsOf(deps.host.projects, reached.projectId).key !== 'machine') {
+                if (projectFsOf(deps.host.projects, reached.projectId).place.kind !== 'machine') {
                     return AgentFiles.machineOnly(deps.callerFolders?.(caller.id) ?? [], deps.shotFolders);
                 }
 
-                return AgentFiles.of(reached.folder, await deps.host.checkouts.paths(reached.folder), deps.callerFolders?.(caller.id) ?? [], deps.shotFolders);
+                return AgentFiles.of(
+                    reached.folder,
+                    await onMachine(() => deps.host.checkouts.paths(reached.folder)),
+                    deps.callerFolders?.(caller.id) ?? [],
+                    deps.shotFolders
+                );
             })();
 
             return files;

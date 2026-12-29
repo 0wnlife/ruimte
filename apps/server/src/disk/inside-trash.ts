@@ -1,6 +1,7 @@
 import { posix } from 'node:path';
 import { PRIVATE_DIR, PROJECT_DIR } from '@ruimte/contracts';
-import { ProjectFsError, type ProjectFs } from './project-fs.ts';
+import { orAbsent, ProjectFsError } from './fs-error.ts';
+import type { ProjectFs } from './project-fs.ts';
 
 /*
  * What a person deleted from a project inside an environment, kept there. A project's folder and its worktree roots may
@@ -45,12 +46,7 @@ async function plainTrash(fs: ProjectFs, root: string, make: boolean): Promise<s
             });
         }
 
-        const entry = await fs.lstat(current).catch((e: unknown) => {
-            if (e instanceof ProjectFsError && e.code === 'not-found') {
-                return null;
-            }
-            throw e;
-        });
+        const entry = await orAbsent(fs.lstat(current));
 
         if (entry?.kind !== 'directory') {
             return null;
@@ -81,7 +77,7 @@ export async function sweepInsideTrash(fs: ProjectFs, root: string, now: number)
     if (trash === null) {
         return;
     }
-    for (const { name, kind } of await fs.list(trash)) {
+    for (const { name, kind } of await fs.names(trash)) {
         const at = deletedAt(name);
 
         if (at !== null && kind === 'directory' && at <= now - INSIDE_TRASH_RETENTION_MS) {

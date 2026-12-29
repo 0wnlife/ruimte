@@ -6,6 +6,7 @@ import { spawnChatProcess } from '@adecore/agents/chat';
 import { insideTrashOf } from '../disk/inside-trash.ts';
 import { startGuestFs, type GuestFs } from '../environments/guest-client.ts';
 import { insideWorktreeRoot } from '../environments/location.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { createInside, deleteInside, listInside, readInside, renameInside, writeInside } from './inside-files.ts';
 import { insidePlaces, type InsidePlace } from './inside-place.ts';
 import { grepInside, searchInside } from './inside-search.ts';
@@ -37,7 +38,7 @@ beforeAll(async () => {
         }
     }
     guest = await startGuestFs({
-        key: 'test/inside',
+        place: placeInside({ environment: 'test', instance: 'inside' }),
         prefix: [],
         joinsArguments: false,
         roots: [folder, join(base, 'worktree', 'app')],
@@ -108,7 +109,7 @@ describe.skipIf(process.platform === 'win32')('the files of a project inside, th
         await deleteInside(place, join(folder, 'docs', 'moved.md'));
         await expect(readInside(place, join(folder, 'docs', 'moved.md'))).rejects.toMatchObject({ code: 'not-found' });
 
-        const trashed = await guest.list(insideTrashOf(folder), { depth: 2 });
+        const { entries: trashed } = await guest.list(insideTrashOf(folder), { depth: 2 });
 
         expect(trashed.filter((entry) => entry.kind === 'file').map((entry) => entry.name)).toEqual(['moved.md']);
     });

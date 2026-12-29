@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { describe, expect } from 'bun:test';
 import { symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { applyUnifiedDiff, hydrateGitDiff, textCheck } from '@ruimte/contracts';
+import { beforeEach, test } from '../testing/machine-test.ts';
 import { diffCheckout, diffFile, type DiffOptions } from './diff.ts';
 import { mergeBaseWith } from './status.ts';
 import { conflictOver, gitIn, initRepo, repoPerTest } from './test-repo.ts';

@@ -60,6 +60,7 @@ describe('a project that lives in an environment', () => {
         expect(source.inside.text(`${PATH}/.ruimte/private/project.json`)).toContain('"rev"');
         expect(source.inside.text(`${PATH}/.ruimte/.gitignore`)).toContain('private/');
         expect(store.locationOf(opened.summary.projectId)).toEqual(LOCATION);
+        expect(store.machineFolderOf(opened.summary.projectId)).toBeNull();
         expect(store.locatedProjects()).toEqual([{ projectId: opened.summary.projectId, location: LOCATION, folder: PATH }]);
         expect(await Bun.file(join(PATH, '.ruimte', 'project.json')).exists()).toBe(false);
     });

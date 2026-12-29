@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { instanceKey } from '../disk/place-key.ts';
 import { InsideWorktreeRoots } from './worktree-roots.ts';
 
-const PLACE = 'ext/containers/box';
+const PLACE = instanceKey('ext/containers', 'box');
 
 /* A probe that answers each `<folder> <root>` pair from `answers`, keyed by the folder, and notes what it was asked. */
 function probeOf(answers: Record<string, string>) {
@@ -53,7 +54,7 @@ describe('where the worktrees of a folder inside go', () => {
         // A second folder of the same name gets a root of its own.
         expect(roots.rootOf(PLACE, '/srv/app')).toMatch(/^\/home\/node\/worktree\/app-[0-9a-f]{8}$/);
         // Another instance decided nothing.
-        expect(roots.rootOf('ext/containers/other', '/workspaces/app')).toBe('/workspaces/worktree/app');
+        expect(roots.rootOf(instanceKey('ext/containers', 'other'), '/workspaces/app')).toBe('/workspaces/worktree/app');
     });
 
     test('stay beside when that root already holds worktrees, even where nothing new could be made', async () => {

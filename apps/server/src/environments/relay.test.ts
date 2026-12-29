@@ -9,12 +9,30 @@ type ChatProcess = ReturnType<SpawnChatProcess>;
 /* A socket to the machine that only records what it was sent. */
 class FakeSocket extends EventEmitter {
     readonly written: string[] = [];
+    // What each write waits for; a test calls one once the machine took those bytes.
+    readonly taken: (() => void)[] = [];
     ended = false;
+    destroyed = false;
+    paused = false;
+    writableLength = 0;
 
-    write(data: Buffer): boolean {
+    write(data: Buffer, done: () => void): boolean {
         this.written.push(data.toString());
+        this.writableLength += data.length;
+        this.taken.push(() => {
+            this.writableLength -= data.length;
+            done();
+        });
 
         return true;
+    }
+
+    pause(): void {
+        this.paused = true;
+    }
+
+    resume(): void {
+        this.paused = false;
     }
 
     end(): void {
@@ -22,6 +40,7 @@ class FakeSocket extends EventEmitter {
     }
 
     destroy(): void {
+        this.destroyed = true;
         this.emit('close');
     }
 }
@@ -161,4 +180,98 @@ test('a shared relay that never listened is not joined: the next placement of it
     expect(guests).toHaveLength(2);
     guests[1]!.say('{"c":-1,"t":"r"}');
     await Promise.all([second.ready, third.ready]);
+});
+
+/* A relay that listens with one connection open. */
+async function connected() {
+    const guest = relayWithGuest();
+
+    guest.say('{"c":-1,"t":"r"}');
+    await guest.relay.ready;
+    guest.say('{"c":0,"t":"o"}');
+    await guest.settle();
+
+    return { ...guest, socket: guest.sockets[0]! };
+}
+
+const dataFrame = (size: number) => `{"c":0,"t":"d","d":"${Buffer.alloc(size).toString('base64')}"}`;
+
+test('takes a line from inside that is no whole frame for nothing', async () => {
+    const { relay, say, settle, socket, ends } = await connected();
+
+    for (const line of [
+        'null',
+        '[]',
+        '7',
+        '{"c":0,"t":"d"}',
+        '{"c":0,"t":"d","d":7}',
+        '{"c":"0","t":"e"}',
+        '{"c":0,"t":"a","n":-5}',
+        '{"t":"o"}',
+        '{"c":0,"t":"x"}'
+    ]) {
+        say(line);
+    }
+    say(`{"c":0,"t":"d","d":"${Buffer.from('still here').toString('base64')}"}`);
+    await settle();
+
+    expect(socket.written).toEqual(['still here']);
+    expect(ends).toEqual([]);
+    relay.end();
+});
+
+test('stops reading the machine while the guest has a window of it left to take', async () => {
+    const { relay, say, settle, socket, toGuest } = await connected();
+
+    socket.emit('data', Buffer.alloc(200 * 1024));
+    expect(socket.paused).toBe(false);
+    socket.emit('data', Buffer.alloc(100 * 1024));
+    expect(socket.paused).toBe(true);
+
+    say(`{"c":0,"t":"a","n":${40 * 1024}}`);
+    await settle();
+    expect(socket.paused).toBe(true);
+    say(`{"c":0,"t":"a","n":${100 * 1024}}`);
+    await settle();
+    expect(socket.paused).toBe(false);
+    expect(toGuest).toHaveLength(2);
+    relay.end();
+});
+
+test('tells the guest what the machine took only once it took it, and drops a connection that sends on regardless', async () => {
+    const { relay, say, settle, socket, toGuest } = await connected();
+
+    say(dataFrame(1024));
+    await settle();
+    expect(toGuest).toEqual([]);
+    socket.taken[0]!();
+    expect(JSON.parse(toGuest[0]!)).toEqual({ c: 0, t: 'a', n: 1024 });
+
+    for (let sent = 0; sent < 5; sent++) {
+        say(dataFrame(256 * 1024));
+    }
+    await settle();
+    expect(socket.destroyed).toBe(true);
+    expect(JSON.parse(toGuest.at(-1)!)).toEqual({ c: 0, t: 'e' });
+    relay.end();
+});
+
+test('a joined hold keeps a shared relay after the lease let go, and ending them all ends it anyway', async () => {
+    const relays = new SharedRelays();
+    const guest = relayWithGuest();
+    const lease = relays.lease(
+        'net',
+        () => guest.relay,
+        () => undefined
+    );
+    guest.say('{"c":-1,"t":"r"}');
+    await lease.ready;
+    guest.say('{"c":0,"t":"o"}');
+    await guest.settle();
+
+    lease.join();
+    lease.end();
+    expect(guest.sockets[0]!.destroyed).toBe(false);
+    relays.end();
+    expect(guest.sockets[0]!.destroyed).toBe(true);
 });

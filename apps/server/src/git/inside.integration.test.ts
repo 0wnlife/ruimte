@@ -1,14 +1,17 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnChatProcess } from '@adecore/agents/chat';
-import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
+import { hostFs } from '../disk/host-fs.ts';
+import { projectKey } from '../disk/place-key.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
 import { startGuestFs, type GuestFs } from '../environments/guest-client.ts';
 import { GitActions } from './actions.ts';
 import { folderKey } from './checkpoints.ts';
 import { diffCheckout } from './diff.ts';
-import { gitExecutorOn, onGit, type GitExecutor } from './run.ts';
+import { gitExecutorOn, onGit, type GitExecutor } from './executor.ts';
+import { runGit, streamGit } from './run.ts';
 import { readStatusAt } from './status.ts';
 import { gitIn, initRepo, NO_WORKTREE_AGENTS } from './test-repo.ts';
 import { WorktreeMerge } from './worktree-merge.ts';
@@ -30,7 +33,7 @@ async function placeOf(name: string): Promise<ProjectFs> {
         return hostFs;
     }
     const guest = await startGuestFs({
-        key: 'test/guest',
+        place: { kind: 'environment', id: projectKey('guest'), life: 1 },
         prefix: [],
         joinsArguments: false,
         roots: [join(base, name)],
@@ -107,6 +110,36 @@ for (const name of places) {
 
             expect(removed.branchDeleted).toBe(true);
             expect(await inside(() => worktrees.list(repo))).toEqual([]);
+        });
+
+        test('runs nothing a folder laid out as a bare repository asks for', async () => {
+            const planted = join(repo, 'planted');
+            const ran = join(folder, 'planted-ran');
+            await gitIn(repo, ['init', '--quiet', '--bare', planted]);
+            await gitIn(repo, ['config', '--file', join(planted, 'config'), 'alias.look', `!touch ${ran}`]);
+
+            await inside(() => runGit(['look'], planted));
+
+            expect(await Bun.file(ran).exists()).toBe(false);
+        });
+
+        test('ends a hook that hangs when a person cancels, with everything it started', async () => {
+            const hook = join(repo, '.git', 'hooks', 'pre-commit');
+            await writeFile(hook, '#!/bin/sh\necho waiting >&2\nsleep 600\n');
+            await chmod(hook, 0o755);
+            let cancel = (): void => undefined;
+
+            const { code } = await inside(() =>
+                streamGit(['commit', '--allow-empty', '--message', 'never'], repo, {
+                    onSpawn: (kill) => {
+                        cancel = kill;
+                    },
+                    onLine: () => cancel()
+                })
+            );
+
+            expect(code).not.toBe(0);
+            expect((await gitIn(repo, ['log', '-1', '--format=%s'])).trim()).not.toBe('never');
         });
     });
 }

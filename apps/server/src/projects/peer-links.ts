@@ -5,7 +5,7 @@ import { RuntimeModeSchema, isCanvasView, type PeerLink, type ProjectContent, ty
 import { z } from 'zod';
 import { ClientSinks } from '../client-sinks.ts';
 import type { SessionSink } from '../wire.ts';
-import { MACHINE_PLACE, type PlacedFolder } from './untrusted.ts';
+import type { PlacedFolder } from './untrusted.ts';
 
 const LinkSchema = z.looseObject({
     projectId: z.string().min(1),
@@ -42,22 +42,22 @@ const WorktreeSchema = z.looseObject({ cwd: z.string().min(1), branch: z.string(
 
 type WorktreeRecord = z.infer<typeof WorktreeSchema>;
 
-function placeOfRecord(record: { place?: string | undefined }): string {
-    return record.place ?? MACHINE_PLACE;
+function placeOfRecord(record: { place?: string | undefined }): string | null {
+    return record.place ?? null;
 }
 
 /*
  * The record of a folder is keyed on a hash, since a path of any length is no file name. A folder inside an instance
  * hashes with its place, so the same path inside and here are two records.
  */
-function folderKey(cwd: string, place: string): string {
+function folderKey(cwd: string, place: string | null): string {
     return createHash('sha256')
-        .update(place === MACHINE_PLACE ? cwd : `${place}\0${cwd}`)
+        .update(place === null ? cwd : `${place}\0${cwd}`)
         .digest('hex');
 }
 
-function placed(place: string): { place?: string } {
-    return place === MACHINE_PLACE ? {} : { place };
+function placed(place: string | null): { place?: string } {
+    return place === null ? {} : { place };
 }
 
 /* What a link is until a person says otherwise: an agent from the other machine asks before it acts. */
@@ -174,7 +174,7 @@ export class PeerLinks {
      * The local branches whose work came from another machine, in the repositories of one place, so a branch cut from one
      * is untrusted too. A branch of a repository inside says nothing of a branch of the same name here.
      */
-    peerBranches(place: string = MACHINE_PLACE): string[] {
+    peerBranches(place: string | null = null): string[] {
         return this.worktrees.all().flatMap((record) => (record.branch === undefined || placeOfRecord(record) !== place ? [] : [record.branch]));
     }
 
@@ -182,7 +182,7 @@ export class PeerLinks {
      * Makes a folder one this machine never vouched for, whoever asked for it and whether or not a link is left.
      * A branch written down once stays when the folder is written again without one.
      */
-    async untrustFolder(cwd: string, branch?: string, place: string = MACHINE_PLACE): Promise<void> {
+    async untrustFolder(cwd: string, branch?: string, place: string | null = null): Promise<void> {
         const kept = branch ?? this.worktrees.get(folderKey(cwd, place))?.branch;
         await this.worktrees.write({ cwd, ...(kept === undefined ? {} : { branch: kept }), ...placed(place) });
     }

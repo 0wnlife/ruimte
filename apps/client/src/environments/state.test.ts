@@ -33,6 +33,10 @@ describe('offeredActions', () => {
         expect([...offeredActions(status({ state: 'stopping' }), provided)]).toEqual([]);
         expect([...offeredActions(status({ environment: null }), provided)]).toEqual([]);
     });
+
+    test('offers nothing while the machine runs a start or stop, which it would refuse', () => {
+        expect([...offeredActions(status({ state: 'starting', busy: true }))]).toEqual([]);
+    });
 });
 
 describe('orderedEnvironments', () => {

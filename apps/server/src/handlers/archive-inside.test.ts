@@ -10,6 +10,7 @@ import { Dispatcher } from '../dispatcher.ts';
 import { insideWorktreeRoot } from '../environments/location.ts';
 import { insidePlaces } from '../fs/inside-place.ts';
 import { readServedFile } from '../fs/read.ts';
+import { placeInside } from '../testing/fake-instance.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { archiveArea } from './archive.ts';
 import { bytesArea } from './bytes.ts';
@@ -24,7 +25,7 @@ let holders: string[];
 let created: string[];
 
 beforeEach(() => {
-    guest = new FakeProjectFs({ key: 'ext/box/one' }).seed({
+    guest = new FakeProjectFs({ place: placeInside({ environment: 'ext/box', instance: 'one' }) }).seed({
         [`${FOLDER}/site.zip`]: buildZip([
             { name: 'docs/readme.md', data: '# Read me' },
             { name: 'bin/run', data: '#!/bin/sh\n', mode: 0o100755 },
@@ -111,7 +112,7 @@ describe('an archive of a project inside an environment', () => {
         expect(await guest.lstat(`${FOLDER}/out/link`).catch(() => null)).toBeNull();
         expect(created).toEqual([`inside:${FOLDER}/out`]);
         // No temporary file is left beside what was written.
-        expect((await guest.list(`${FOLDER}/out/docs`, { hidden: true })).map((entry) => entry.name)).toEqual(['readme.md']);
+        expect((await guest.names(`${FOLDER}/out/docs`)).map((entry) => entry.name)).toEqual(['readme.md']);
     });
 
     test('refuses a file already there before writing anything, and a folder outside the project', async () => {

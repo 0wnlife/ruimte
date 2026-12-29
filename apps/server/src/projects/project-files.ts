@@ -33,8 +33,9 @@ import {
     type SharedFileRead,
     mapDesignChats
 } from '@ruimte/contracts';
+import { hostFs } from '../disk/host-fs.ts';
 import { pathsOf, type PathFlavor } from '../disk/path-flavor.ts';
-import { hostFs, type ProjectFs } from '../disk/project-fs.ts';
+import type { ProjectFs } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
 import { existsIn, makeFolder, moveFile, removeFile, textIn, writeWhole } from './project-disk.ts';
 

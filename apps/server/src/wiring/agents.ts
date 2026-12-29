@@ -20,13 +20,16 @@ import { withForkOrigin } from '../context/fork-origin.ts';
 import { MESSAGE_WORDS, renderNotice } from '../context/notices.ts';
 import { openedChildSource } from '../context/opened-child.ts';
 import { hasDatabaseConnections } from '../database/connection-store.ts';
+import { storedPlace } from '../disk/fs-place.ts';
 import type { MachineHome } from '../disk/machine-home.ts';
 import type { EndpointIdentity } from '../endpoint-id.ts';
 import type { Environments } from '../environments/environments.ts';
 import type { Checkpoints } from '../git/checkpoints.ts';
 import { fileChange } from '../git/diff.ts';
+import { currentGit } from '../git/executor.ts';
+import { gitInside } from '../git/executor.ts';
 import { readLog } from '../git/log.ts';
-import { currentGit } from '../git/run.ts';
+import { machineService } from '../git/machine.ts';
 import { worktreePlaceOf } from '../git/worktree-place.ts';
 import { NodeLifecycle } from '../node-lifecycle.ts';
 import { OutboxStore } from '../outbox/outbox.ts';
@@ -64,6 +67,7 @@ import { OutboxLink } from './outbox.ts';
 import type { ProvidersBundle } from './providers.ts';
 import type { DaemonRuntime } from './runtime.ts';
 import type { DaemonSeams } from './seams.ts';
+import { turnCheckpoints } from './turn-checkpoints.ts';
 
 const CHAT_UNLOAD_AFTER_MS = 10 * 60_000;
 // Longer than the unload: a chat on screen is one a person may type in again any moment.
@@ -226,7 +230,7 @@ export async function wireAgents({
 
             return projectId === null || folder === null
                 ? null
-                : { folder, fs: () => environments.fsFor(projectId), worktreeRootOf: environments.worktreeRootOf };
+                : { folder, fs: () => environments.files.fsFor(projectId), worktreeRootOf: environments.files.worktreeRootOf };
         }
     });
     const untrusted = new UntrustedFolders({
@@ -256,7 +260,7 @@ export async function wireAgents({
         registry: providers.providers,
         accounts: providers.accounts,
         // Where git runs for the call that asks: a checkout inside an environment gets the daemon's empty folder, never its path here.
-        cwdFor: (folder) => oneShot.cwdFor(folder, currentGit().fs.key)
+        cwdFor: (folder) => oneShot.cwdFor(folder, storedPlace(currentGit().fs.place))
     });
     const proposals = new ProjectProposals(cardPorts(() => ({ chats, outboxLink })));
     stores.lifecycle.on('closed', (chatId) => proposals.forget(chatId));
@@ -383,14 +387,16 @@ export async function wireAgents({
                       };
             },
             fsOf: (projectId) => later.projects().store.fsOf(projectId),
-            worktreePaths: (folder) => later.git().checkouts.paths(folder),
-            worktreeAt: (folder, cwd) => worktreePlaceOf(later.git().checkouts, folder, cwd),
-            gitStatus: (cwd) => later.git().statuses.status(cwd),
+            worktreePaths: (folder) => later.git().placed.checkouts.paths(folder),
+            worktreeAt: (folder, cwd) => worktreePlaceOf(later.git().placed.checkouts, folder, cwd),
+            gitStatus: (cwd) => later.git().placed.statuses.status(cwd),
             gitLog: readLog,
             // A checkout may hold the home, so the file is judged where it really lies before git reads it.
             gitDiff: async (root, path, options) => {
-                await machineHome.refuse(root);
-                await machineHome.refuseHolding(resolve(root, path));
+                if (!gitInside()) {
+                    await machineHome.refuse(root);
+                    await machineHome.refuseHolding(resolve(root, path));
+                }
 
                 return await fileChange(root, path, options);
             },
@@ -404,7 +410,7 @@ export async function wireAgents({
         // A chat on screen keeps its thread and lets go of an idle CLI, or a canvas of chats holds a process each for as long as it is open.
         releaseProcessAfterMs: CHAT_PROCESS_IDLE_MS,
         attachments,
-        checkpoints,
+        checkpoints: turnCheckpoints(machineService(checkpoints), { chats: () => chats.list(), environments }),
         contextUrl: runtime.contextUrl,
         spawn: seams.chatSpawn,
         env: seams.env,
@@ -471,7 +477,7 @@ export async function wireAgents({
             // A chat in a bound project waits here for its environment, which its synchronous start cannot.
             checkCwd: async (chatId, cwd) => {
                 await bounds.checkCwd(chatId, cwd);
-                await environments.place({ projectId: projectOf(chatId), cwd });
+                await environments.place({ owner: environments.ownerOf(chatId), cwd });
             },
             projectFolder: folderOf,
             holdsProject: async (chatId, clientId) => {
