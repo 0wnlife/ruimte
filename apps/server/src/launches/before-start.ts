@@ -170,7 +170,7 @@ export class BeforeStartLaunches {
     // The tasks that passed the limit and still run, which no worktree in line waits for.
     private readonly overdue = new Set<string>();
     // Per project whose environment is not ready, what the preparations that need it wait on (`readyAgain`).
-    private readonly unready = new Map<string, PromiseWithResolvers<void>>();
+    private readonly unready = new Map<string, { promise: Promise<void>; resolve(): void }>();
     private closed = false;
 
     constructor(deps: BeforeStartDeps) {
