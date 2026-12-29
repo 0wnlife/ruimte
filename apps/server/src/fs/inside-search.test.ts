@@ -1,0 +1,123 @@
+import { describe, expect, test } from 'bun:test';
+import { MAX_LIST_ENTRIES, ProjectFsError, type FsEntry, type ListOptions, type SpawnResult } from '../disk/project-fs.ts';
+import { FakeProjectFs } from '../testing/fake-project-fs.ts';
+import type { InsidePlace } from './inside-place.ts';
+import { grepInside, searchInside } from './inside-search.ts';
+
+const FOLDER = '/workspaces/app';
+
+function ran(stdout: string, code = 0): SpawnResult {
+    return { code, stdout: new TextEncoder().encode(stdout), stderr: '' };
+}
+
+/* A guest without git and ripgrep that hands out at most `MAX_LIST_ENTRIES` a call, as the real one does, and may end or tell of a read. */
+class BareGuest extends FakeProjectFs {
+    ended = false;
+    readonly listed: string[] = [];
+    onRead: (path: string) => void = () => undefined;
+
+    constructor(name: string) {
+        super({ key: `ext/box/${name}`, spawn: () => ran('', 127) });
+    }
+
+    override async list(dir: string, options: ListOptions = {}): Promise<FsEntry[]> {
+        this.refuseWhenEnded();
+        this.listed.push(dir);
+
+        return super.list(dir, { ...options, limit: Math.min(options.limit ?? MAX_LIST_ENTRIES, MAX_LIST_ENTRIES) });
+    }
+
+    override async read(path: string, options?: { offset?: number; length?: number }): Promise<Uint8Array> {
+        this.refuseWhenEnded();
+        this.onRead(path);
+
+        return super.read(path, options);
+    }
+
+    private refuseWhenEnded(): void {
+        if (this.ended) {
+            throw new ProjectFsError('ended', 'the file guest ended');
+        }
+    }
+}
+
+function placeOn(fs: FakeProjectFs): InsidePlace {
+    return { projectId: 'inside', fs, folder: FOLDER, roots: [FOLDER], within: null };
+}
+
+describe('a search inside an environment without git or ripgrep', () => {
+    test('never lists what it never shows, however much is in there', async () => {
+        const fs = new BareGuest('modules').seed({ [`${FOLDER}/src/main.ts`]: '', [`${FOLDER}/node_modules/dep/main.ts`]: '' });
+
+        expect(await searchInside(placeOn(fs), FOLDER, 'main')).toEqual({ files: ['src/main.ts'], truncated: false });
+        expect(fs.listed).toEqual([FOLDER, `${FOLDER}/src`]);
+    });
+
+    test('says that it is cut short when a folder holds more than one listing hands out', async () => {
+        const many = Object.fromEntries(Array.from({ length: MAX_LIST_ENTRIES + 1 }, (_, i) => [`${FOLDER}/file-${i}.txt`, '']));
+        const fs = new BareGuest('many').seed(many);
+
+        expect((await searchInside(placeOn(fs), FOLDER, 'file')).truncated).toBe(true);
+    });
+
+    test('matches a regular expression too', async () => {
+        const fs = new BareGuest('regex').seed({ [`${FOLDER}/a.ts`]: 'const greeting = 1;\n' });
+
+        expect(await grepInside(placeOn(fs), FOLDER, 'gree.ing', { regex: true })).toMatchObject({ matches: [{ path: 'a.ts', line: 1 }], truncated: false });
+    });
+
+    test('stops a pattern that backtracks without end, and answers with what it found before', async () => {
+        const fs = new BareGuest('slow').seed({ [`${FOLDER}/a.txt`]: 'aaa\n', [`${FOLDER}/b.txt`]: `${'a'.repeat(64)}b\n` });
+        let stop = (): void => undefined;
+
+        // The time is up once the thread was handed the file it never gets through.
+        fs.onRead = (path) => {
+            if (path.endsWith('/b.txt')) {
+                setImmediate(() => stop());
+            }
+        };
+
+        const found = await grepInside(placeOn(fs), FOLDER, '^(a+)+$', {
+            regex: true,
+            budget: (end) => {
+                stop = end;
+
+                return () => undefined;
+            }
+        });
+
+        expect(found).toMatchObject({ matches: [{ path: 'a.txt', line: 1 }], files: 1, truncated: true });
+    });
+
+    test('fails when the guest ended rather than answer that nothing is there', async () => {
+        const fs = new BareGuest('ended').seed({ [`${FOLDER}/a.txt`]: 'text' });
+        fs.ended = true;
+
+        await expect(searchInside(placeOn(fs), FOLDER, 'a')).rejects.toMatchObject({ code: 'ended' });
+    });
+
+    test('fails when the guest ends while the files are read', async () => {
+        const fs = new BareGuest('ending').seed({ [`${FOLDER}/a.txt`]: 'text', [`${FOLDER}/b.txt`]: 'text' });
+        fs.onRead = () => {
+            fs.ended = true;
+        };
+
+        await expect(grepInside(placeOn(fs), FOLDER, 'text')).rejects.toMatchObject({ code: 'ended' });
+    });
+});
+
+test('ripgrep inside reads dot files in a repository, as on the machine, and only there', async () => {
+    const flagsIn = async (repository: boolean): Promise<string[]> => {
+        const fs = new FakeProjectFs({
+            key: `ext/box/${repository ? 'repository' : 'folder'}`,
+            spawn: (argv) => (argv[0] === 'rg' ? ran('', 1) : repository ? ran(`${FOLDER}\n`) : ran('', 128))
+        }).seed({ [`${FOLDER}/a.txt`]: '' });
+
+        await grepInside(placeOn(fs), FOLDER, 'text');
+
+        return fs.spawned.find(({ argv }) => argv[0] === 'rg')!.argv;
+    };
+
+    expect(await flagsIn(true)).toEqual(expect.arrayContaining(['--hidden', '--glob=!.git', '--glob=!.ruimte']));
+    expect(await flagsIn(false)).not.toContain('--hidden');
+});
