@@ -25,7 +25,8 @@ import {
     readInside,
     writeInside
 } from '../fs/inside-files.ts';
-import type { InsidePlaces } from '../fs/inside-place.ts';
+import { liesIn } from '../fs/inside-lookup.ts';
+import { InsideError, type InsidePlaces } from '../fs/inside-place.ts';
 import { grepInside, listInsideFiles, searchInside } from '../fs/inside-search.ts';
 import type { InsideWatcher } from '../fs/inside-watch.ts';
 import { indexLines } from '../fs/line-index.ts';
@@ -257,17 +258,23 @@ function registerRequests(
             policy: await machineHome.policy(),
             list: async (folder) => (await listSearchableFiles(folder)).files
         };
-        const found = await locateFile(payload, deps);
-        // An agent inside names a file by its path there, which this machine has under another name or not at all.
-        const named = found.matches.length > 0 ? null : inside.places.nameOf(payload.folder ?? payload.cwd, payload.path);
+        const named = inside.places.nameOf(payload.folder ?? payload.cwd, payload.path);
 
-        if (named === null) {
-            return found;
+        // An agent inside names a file by its path there, which this machine has under another name, or as another file.
+        if (named.kind === 'here' || (await liesIn([payload.cwd, ...(payload.folder === undefined ? [] : [payload.folder])], payload.path))) {
+            return await locateFile(payload, deps);
+        }
+        if (named.kind === 'not-ready') {
+            throw new InsideError('environment-not-ready', named.reason);
+        }
+        if (named.path === null) {
+            return { matches: [] };
         }
 
-        const other = await inside.places.heldPlaceOf(client.id, named);
+        const other = await inside.places.heldPlaceOf(client.id, named.path);
+        const request = { ...payload, path: named.path };
 
-        return other === null ? await locateFile({ ...payload, path: named }, deps) : await locateInside(other, { ...payload, path: named }, async () => []);
+        return other === null ? await locateFile(request, deps) : await locateInside(other, request, async () => []);
     });
 
     dispatcher.register('fs.list', async (payload, client) => {

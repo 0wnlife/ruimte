@@ -1,9 +1,10 @@
+import { isWithin } from '@adecore/utils/path';
 import { isAbsent, orAbsent, ProjectFsError } from '../disk/fs-error.ts';
 import { hostFs } from '../disk/host-fs.ts';
 import { readInsideOnly } from '../disk/inside-path.ts';
 import type { FsStat } from '../disk/project-fs.ts';
-import { realOrNull } from '../disk/real-path.ts';
-import { InsideError, judgeRead, type InsidePlace, type InsidePlaces } from './inside-place.ts';
+import { realOfNearest, realOrNull } from '../disk/real-path.ts';
+import { InsideError, judgeRead, type InsidePlace, type InsidePlaces, type NamedPath } from './inside-place.ts';
 
 /*
  * The folders that exist only inside an environment, for whoever is handed a path and no project: the checks on what an
@@ -46,17 +47,31 @@ export async function insidePlaceAt(path: string): Promise<InsidePlace | null> {
     throw failure;
 }
 
-/* How an absolute path goes by here that an agent of the project in `folder` names as it sees it inside; null when nothing of that project runs inside now. */
-export function namedInside(folder: string, path: string): string | null {
+/* What a path stands for that an agent of the project in `folder` names. */
+export function namedInside(folder: string, path: string): NamedPath {
     for (const places of known) {
         const named = places.nameOf(folder, path);
 
-        if (named !== null) {
+        if (named.kind !== 'here') {
             return named;
         }
     }
 
-    return null;
+    return { kind: 'here' };
+}
+
+/*
+ * Whether a path names something in one of these folders of the machine, as written or past the links above it. Of a
+ * project that runs inside only such a path is the machine's own; any other is what its environment has there.
+ */
+export async function liesIn(folders: readonly string[], path: string): Promise<boolean> {
+    if (folders.some((folder) => isWithin(folder, path))) {
+        return true;
+    }
+
+    const [real, ...reals] = await Promise.all([path, ...folders].map(realOfNearest));
+
+    return reals.some((folder) => isWithin(folder, real!));
 }
 
 /* Where the worktrees of the project in `folder` go that exist only inside; none while nothing of it runs there. */

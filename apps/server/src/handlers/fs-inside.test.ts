@@ -542,6 +542,29 @@ describe('a folder that exists only inside an environment', () => {
         expect(await located('/workspaces/app/gone.md')).toMatchObject({ ok: true, result: { matches: [] } });
     });
 
+    test('never answers with the file this machine has outside the project under a path of the environment', async () => {
+        const elsewhere = await mkdtemp(join(tmpdir(), 'ruimte-fs-elsewhere-'));
+        const located = (path: string) => ask('fs.locate', { cwd: machineFolder, folder: machineFolder, path });
+
+        try {
+            await writeFile(join(elsewhere, 'notes.md'), 'of the machine');
+            await writeFile(join(machineFolder, 'notes.md'), 'of the project itself');
+
+            expect(await located(join(elsewhere, 'notes.md'))).toMatchObject({ ok: true, result: { matches: [] } });
+            expect(await located(join(machineFolder, 'notes.md'))).toMatchObject({ ok: true, result: { matches: [join(machineFolder, 'notes.md')] } });
+
+            refusal = 'the box is stopped';
+
+            expect(await located(join(elsewhere, 'notes.md'))).toMatchObject({
+                ok: false,
+                error: { code: 'environment-not-ready', message: 'the box is stopped' }
+            });
+            expect(await located(join(machineFolder, 'notes.md'))).toMatchObject({ ok: true, result: { matches: [join(machineFolder, 'notes.md')] } });
+        } finally {
+            await rm(elsewhere, { recursive: true, force: true });
+        }
+    });
+
     test('watches through the guest', async () => {
         expect(await ask('fs.watch', { path: FOLDER })).toMatchObject({ ok: true });
         guest.touch(`${INSIDE}/src/main.ts`);

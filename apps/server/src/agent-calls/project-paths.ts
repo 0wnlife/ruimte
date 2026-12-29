@@ -6,7 +6,7 @@ import { designNodeChats, isCanvasView, isChatHostView, isDesignView, type Proje
 import { readInsideOnly } from '../disk/inside-path.ts';
 import { readAll, type ProjectFs } from '../disk/project-fs.ts';
 import { realOrNull } from '../disk/real-path.ts';
-import { findAt, insidePlaceAt, isGone, namedInside, type Found } from '../fs/inside-lookup.ts';
+import { findAt, insidePlaceAt, isGone, liesIn, namedInside, type Found } from '../fs/inside-lookup.ts';
 import { InsideError, type InsidePlace } from '../fs/inside-place.ts';
 import type { HiddenAgentStore } from '../projects/hidden-agents.ts';
 
@@ -57,17 +57,25 @@ async function checkInsideProject(
     try {
         return await check(resolve(folder, path));
     } catch (e) {
-        // An agent inside an environment names a file by its path there. The answer to the path as given is the one it can act on.
+        // An agent inside an environment names a file by its path there.
         const named = namedInside(folder, path);
 
-        if (named === null) {
+        if (named.kind === 'not-ready') {
+            throw notReady(named.reason);
+        }
+        if (named.kind === 'here' || named.path === null) {
             throw e;
         }
 
-        return await check(named).catch(() => {
-            throw e;
+        return await check(named.path).catch((inside: unknown) => {
+            // The answer to the path as given is the one it can act on, but not where the environment gave no answer.
+            throw inside instanceof ToolRefusal && (inside.code === rule.badCode || inside.code === rule.outsideCode) ? e : inside;
         });
     }
+}
+
+function notReady(reason: string): ToolRefusal {
+    return new ToolRefusal('environment-not-ready', reason);
 }
 
 function notThere(rule: InsideRule, resolved: string): ToolRefusal {
@@ -166,6 +174,8 @@ interface StartCwdDeps {
     /* The folder of the project that places the node; null when no project this machine knows does. */
     folderOf(nodeId: string): string | null;
     worktreePaths(folder: string): Promise<string[]>;
+    /* Makes the environment the node starts in ready, whose files the check may need; a failure is told by what needs it. */
+    ready(nodeId: string): Promise<void>;
 }
 
 /*
@@ -182,6 +192,7 @@ export function startCwdGuard(deps: StartCwdDeps) {
         if (folder === null) {
             throw new ToolRefusal(CWD_RULE.outsideCode, `${nodeId} is in no project this machine knows, so ${cwd} cannot be held against its folder`);
         }
+        await deps.ready(nodeId);
         // A stored folder was put through the tool's check once; one that is gone now is no path to fix, such as a removed worktree.
         const resolved = resolve(folder, cwd);
         if (await isGone(resolved)) {
@@ -214,12 +225,12 @@ export async function checkInsideFile(folder: string, path: string, worktreePath
 }
 
 /* A file that exists only inside the environment the project in `folder` runs in, with the file system to read it from. */
-export async function checkInsideOnlyFile(folder: string, path: string): Promise<{ real: string; fs: ProjectFs }> {
+export async function checkInsideOnlyFile(folder: string, path: string): Promise<{ real: string; size: number; fs: ProjectFs }> {
     const { real, stat, inside } = await checkOnlyInside(folder, FILE_RULE, resolve(path));
     if (stat.kind !== 'file') {
         throw new ToolRefusal(FILE_RULE.badCode, `${path} is not a file`);
     }
-    return { real, fs: inside.fs };
+    return { real, size: stat.size, fs: inside.fs };
 }
 
 /*
@@ -262,24 +273,39 @@ export function readResultFile(folder: string, path: string, worktreePaths: (fol
 
 /*
  * A file a node points at. Unlike a cwd this one may sit outside the project: a person drags a file
- * onto the canvas from anywhere, and the node then keeps the absolute path.
+ * onto the canvas from anywhere, and the node then keeps the absolute path. An agent inside an environment
+ * means the file it sees there, never the one this machine has under that path outside the project.
  */
-export async function checkPath(folder: string, path: string): Promise<string> {
+export async function checkPath(folder: string, path: string, worktreePaths: (folder: string) => Promise<string[]>): Promise<string> {
     const asked = resolve(folder, path);
     const named = namedInside(folder, path);
-    for (const candidate of [asked, ...(named === null ? [] : [named])]) {
-        const found =
-            readInsideOnly(candidate) === null
-                ? await findAt(candidate).catch(() => null)
-                : await checkOnlyInside(folder, FILE_RULE, candidate).catch((e: unknown) => {
-                      if (e instanceof ToolRefusal) {
-                          return null;
-                      }
-                      throw e;
-                  });
-        if (found?.stat.kind === 'file') {
-            return candidate;
-        }
+    const isAsked = named.kind === 'here' || (await liesIn([folder], asked)) || (await liesIn(await worktreePaths(folder), asked));
+
+    if (!isAsked && named.kind === 'not-ready') {
+        throw notReady(named.reason);
     }
+
+    const candidate = isAsked || named.kind !== 'inside' ? asked : named.path;
+
+    if (candidate !== null && (await fileAt(folder, candidate))) {
+        return candidate;
+    }
+
     throw new ToolRefusal('bad-path', `${asked} is not a file; path is resolved against the project folder unless it is absolute`);
+}
+
+async function fileAt(folder: string, path: string): Promise<boolean> {
+    if (readInsideOnly(path) === null) {
+        return (await findAt(path).catch(() => null))?.stat.kind === 'file';
+    }
+
+    try {
+        return (await checkOnlyInside(folder, FILE_RULE, path)).stat.kind === 'file';
+    } catch (e) {
+        if (e instanceof ToolRefusal && (e.code === FILE_RULE.badCode || e.code === FILE_RULE.outsideCode)) {
+            return false;
+        }
+
+        throw e;
+    }
 }

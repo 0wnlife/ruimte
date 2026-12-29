@@ -42,6 +42,17 @@ export interface InsidePlacesDeps {
     home: InsidePlace['home'];
 }
 
+/*
+ * What a path stands for that a process of a project names. Inside its environment an absolute path is one of there, so
+ * the machine's file of the same name is another one, and while nobody can say what it is there, neither can it stand in.
+ */
+export type NamedPath =
+    /* As written: a relative path, one that says itself that it exists only inside, or one of a project that runs on the machine. */
+    | { kind: 'here' }
+    /* How the path inside goes by here; null for one this machine cannot spell. */
+    | { kind: 'inside'; path: string | null }
+    | { kind: 'not-ready'; reason: string };
+
 export interface InsidePlaces {
     /*
      * The path a request goes by from here on. A folder of the machine that its environment shows has one name here, the
@@ -56,11 +67,8 @@ export interface InsidePlaces {
      * holds. `within` is the folder the request keeps to, past every link.
      */
     heldPlaceOf(clientId: string, path: string, within?: string): Promise<InsidePlace | null>;
-    /*
-     * How an absolute path goes by here that a process of the project in `folder` names as it sees it inside; null when the
-     * project does not run inside, or is not ready.
-     */
-    nameOf(folder: string, path: string): string | null;
+    /* What a path stands for that a process of the project in `folder` names. */
+    nameOf(folder: string, path: string): NamedPath;
     /* Where the worktrees of the project in `folder` go that exist only inside. */
     rootsOf(folder: string): readonly string[];
 }
@@ -111,16 +119,16 @@ export function insidePlaces({ work, folderOf, projectOfFolder, holdersOf, home 
             const projectId = projectOfFolder(folder);
 
             if (projectId === null || !posix.isAbsolute(path) || readInsideOnly(path) !== null) {
-                return null;
+                return { kind: 'here' };
             }
 
             const lookup = work.now(projectId);
 
-            if (lookup.kind === 'not-ready' || lookup.fs.place.kind === 'machine') {
-                return null;
+            if (lookup.kind === 'not-ready') {
+                return lookup;
             }
 
-            return namedHere(lookup.fs, posix.normalize(path));
+            return lookup.fs.place.kind === 'machine' ? { kind: 'here' } : { kind: 'inside', path: namedHere(lookup.fs, posix.normalize(path)) };
         },
         rootsOf: (folder) => {
             const projectId = projectOfFolder(folder);

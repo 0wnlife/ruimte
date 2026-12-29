@@ -345,6 +345,22 @@ export class Environments {
     }
 
     /*
+     * Makes the environment of a start ready, and the way to its files, for a check before the start that reads them. What
+     * could not be made ready is told by whoever asks for it next.
+     */
+    async readyFiles(owner: StartOwner): Promise<void> {
+        if (owner.kind !== 'project' || this.bindingOf(owner.projectId) === null) {
+            return;
+        }
+
+        if (this.prepared.get(owner.projectId)?.files.isClosed !== false) {
+            await this.refresh(owner.projectId);
+        }
+
+        await this.prepared.get(owner.projectId)?.files.whenSettled();
+    }
+
+    /*
      * A terminal, its environment made ready and its variables written inside, all within one deadline. With `agent`, the
      * kind of the CLI it starts, a terminal whose environment lacks that CLI does not start.
      */

@@ -34,7 +34,7 @@ export const NOTHING_INSIDE: InsidePlaces = {
     ownPathOf: async (path) => path,
     placeOf: async () => null,
     heldPlaceOf: async () => null,
-    nameOf: () => null,
+    nameOf: () => ({ kind: 'here' }),
     rootsOf: () => []
 };
 
