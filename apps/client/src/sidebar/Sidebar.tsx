@@ -7,6 +7,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { moveViewAction } from '@/action-port/person-actions';
 import { SidebarCards } from '@/extensions/SidebarCards';
 import { SlotRow } from '@/extensions/SlotSurfaces';
+import { useMainCanvasList, useOffersMainCanvases } from '@/main-canvas/use-main-canvases';
 import { addArtifactToSidebar, carriesArtifact, droppedArtifact } from '@/output/artifact-drag';
 import { newChat } from '@/project/new-chat';
 import { useProjectMenu } from '@/project/project-menu-model';
@@ -68,6 +69,7 @@ import { NeedsYouCard } from '../attention/NeedsYouCard';
 import { useActiveProject } from './active-project';
 import { useAgentStores } from './agent-node';
 import { IncompleteSources } from './IncompleteSources';
+import { mainCanvasRowId, MainCanvasRows } from './MainCanvasRows';
 import { useSidebarGroups } from './sidebar-groups';
 
 const NO_SEPARATORS: SeparatorPlaces = { before: {}, trailing: [] };
@@ -132,6 +134,9 @@ export function Sidebar() {
     const stores = useAgentStores();
     const project = useActiveProject(stores);
 
+    const offersMainCanvases = useOffersMainCanvases();
+    const machineMainCanvases = useMainCanvasList();
+    const mainCanvases = offersMainCanvases ? machineMainCanvases : [];
     const activeViewId = project.activeViewId;
     const expandedIds = new Set(expanded ?? (activeViewId === null ? [] : [activeViewId]));
 
@@ -157,7 +162,7 @@ export function Sidebar() {
           ? buildSidebarEverywhere({ project, expandedIds, order }, groups)
           : buildSidebar({ project, expandedIds, order });
     const empty = !combined && project.views.every((view) => view.hidden);
-    const rows = sidebarRowOrder(sections, separators, hidden, empty);
+    const rows = [...mainCanvases.map((mainCanvas) => mainCanvasRowId(mainCanvas.id)), ...sidebarRowOrder(sections, separators, hidden, empty)];
     const roving = rovingId !== null && rows.includes(rovingId) ? rovingId : (rows[0] ?? null);
     useEffect(() => {
         if (rovingId !== null && !rows.includes(rovingId) && roving !== null && listHadFocus.current && document.activeElement === document.body) {
@@ -398,6 +403,7 @@ export function Sidebar() {
                         }}
                     >
                         {(combined || everywhere) && <IncompleteSources className="mb-3 px-2" sources={incomplete} />}
+                        <MainCanvasRows mainCanvases={mainCanvases} roving={roving} />
                         {empty ? (
                             <p className="px-2 py-4 text-center text-xs text-text-muted">
                                 {t(isScratchProject(currentProject) ? 'sidebar.noChats' : 'sidebar.noViews')}

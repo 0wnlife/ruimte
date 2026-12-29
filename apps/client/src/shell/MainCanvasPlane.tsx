@@ -13,6 +13,7 @@ import { cellsMoved, registerCell } from '@/layout/cell-rects';
 import { pinScroll } from '@/layout/pin-scroll';
 import { joinMainCanvas, leaveMainCanvas } from '@/main-canvas/actions';
 import { linkCamera, planeOf, type PlaneState } from '@/main-canvas/camera';
+import { canvasJoining } from '@/main-canvas/drop';
 import { MainCanvasItems } from '@/main-canvas/MainCanvasItems';
 import { frameOfMember, standOf, type MemberStand } from '@/main-canvas/members';
 import { useNameOfCanvas } from '@/main-canvas/names';
@@ -23,36 +24,17 @@ import { Dock } from '@/shell/Dock';
 import { defaultCanvases, liveCanvas, maximizedNodeOf } from '@/state/canvas';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
-import { isMember } from '@/state/main-canvases';
-import { useProject } from '@/state/project';
 import { useSettings } from '@/state/settings';
 import { reachElsewhere } from '@/state/view-homes';
 import { CellViewContext } from '@/state/workspace-stores';
 import { useWheelCamera } from '@/surface/canvas/use-wheel-camera';
 import { CellOverlay } from '@/surface/CellOverlay';
 import { useKeyOf } from '@/surface/shortcut-overrides';
-import { carriesView, draggedViewId, dragging, draggingWholeCell, setDragging } from '@/surface/view-drag';
+import { carriesView, draggedViewId, dragging, setDragging } from '@/surface/view-drag';
 
 /* The canvas on the main canvas an element belongs to. */
 function memberUnder(target: EventTarget | null): string | null {
     return (target instanceof Element ? target.closest<HTMLElement>('[data-split-cell]')?.dataset.viewId : undefined) ?? null;
-}
-
-/* The canvas a drag of a view would put on this main canvas; null for a drag it cannot take. */
-function joining(mainCanvas: MainCanvas, viewId: string | null): string | null {
-    const projectId = useProject.getState().current?.projectId;
-    const view = useDocument.getState().views.find((candidate) => candidate.id === viewId);
-
-    if (
-        projectId === undefined ||
-        view?.kind !== 'canvas' ||
-        draggingWholeCell() ||
-        mainCanvas.members.some((member) => isMember(member, projectId, view.id))
-    ) {
-        return null;
-    }
-
-    return view.id;
 }
 
 /*
@@ -142,14 +124,14 @@ function Plane({ mainCanvas }: { mainCanvas: MainCanvas }) {
 
     const onDragOver = (event: ReactDragEvent<HTMLElement>): void => {
         // The payload is kept from the page during a drag, so what is dragged is asked of the window it began in.
-        if (carriesView(event.dataTransfer) && joining(mainCanvas, dragging()) !== null) {
+        if (carriesView(event.dataTransfer) && canvasJoining(mainCanvas, dragging()) !== null) {
             event.preventDefault();
             event.dataTransfer.dropEffect = 'move';
         }
     };
 
     const onDrop = (event: ReactDragEvent<HTMLElement>): void => {
-        const viewId = joining(mainCanvas, draggedViewId(event.dataTransfer));
+        const viewId = canvasJoining(mainCanvas, draggedViewId(event.dataTransfer));
         const area = event.currentTarget.getBoundingClientRect();
 
         if (viewId !== null) {

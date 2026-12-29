@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { MainCanvas, ProjectCanvasView, ProjectNode } from '@ruimte/contracts';
 import { act } from 'react';
+import { shownMainCanvas } from '@/main-canvas/shown';
 import { menuItem, openCanvasPage, openContextMenu, type CanvasPage } from '../../testing/canvas-page';
 import { clickOn, MOD, openSubmenu, pressKey, until } from '../../testing/dom';
 import { buttonWithText } from '../../testing/dom-helpers';
@@ -168,12 +169,12 @@ test('the close key goes back to the grid and leaves the main canvas as it is', 
 });
 
 /* The page lays nothing out, so every box is given the size of the window's grid. */
-async function dropOnMiddle(from: Element, to: Element): Promise<void> {
+async function dropAt(from: Element, to: Element, spot: { x: number; y: number }): Promise<void> {
     const box = { x: 0, y: 0, left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, toJSON: () => ({}) };
     to.getBoundingClientRect = () => box;
     const dataTransfer = new DataTransfer();
     const fire = (target: Element, type: string): void => {
-        const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 400, clientY: 300 });
+        const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: spot.x, clientY: spot.y });
         Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
         target.dispatchEvent(event);
     };
@@ -186,6 +187,55 @@ async function dropOnMiddle(from: Element, to: Element): Promise<void> {
     });
 }
 
+function dropOnMiddle(from: Element, to: Element): Promise<void> {
+    return dropAt(from, to, { x: 400, y: 300 });
+}
+
+function mainCanvasRow(): HTMLElement | null {
+    return canvas.page.host.querySelector<HTMLElement>('[data-sidebar-row^="main-canvas:"]');
+}
+
+function orders(): MainCanvas {
+    const members = ['shop', 'api'].map((viewId, index) => ({ projectId: FAKE_PROJECT.projectId, viewId, x: index * 1000, y: 0 }));
+
+    return { id: 'both', rev: 1, name: 'Orders', members };
+}
+
+test('the sidebar lists a main canvas, opens it and takes a canvas dropped on its row', async () => {
+    await open([orders()]);
+    await until(() => mainCanvasRow() !== null);
+    expect(mainCanvasRow()!.textContent).toContain('Orders');
+
+    await clickOn(mainCanvasRow());
+    await until(() => onMainCanvas().length === 2);
+
+    await dropOnMiddle(row('docs'), mainCanvasRow()!);
+    await until(() => onMainCanvas().length === 3);
+    expect(membersKept()).toEqual([['shop', 'api', 'docs']]);
+});
+
+test('a canvas picked in the sidebar opens by itself, and the main canvas keeps it', async () => {
+    await open([orders()]);
+    await until(() => mainCanvasRow() !== null);
+    await clickOn(mainCanvasRow());
+    await until(() => onMainCanvas().length === 2);
+
+    await clickOn(row('api'));
+    await until(() => onMainCanvas().length === 0);
+
+    expect(canvas.page.host.querySelector('[data-split-cell][data-view-id="api"]')).not.toBeNull();
+    expect(membersKept()).toEqual([['shop', 'api']]);
+});
+
+test('a canvas dropped on the edge of another one stands beside it, on no main canvas', async () => {
+    await open();
+
+    await dropAt(row('api'), canvas.page.host.querySelector('[data-split-cell][data-view-id="shop"]')!, { x: 790, y: 300 });
+    await until(() => canvas.page.host.querySelectorAll('[data-split-cell]').length === 2);
+
+    expect(kept.list()).toEqual([]);
+});
+
 test('a canvas dropped on the middle of another one goes on a main canvas with it', async () => {
     await open();
 
@@ -193,4 +243,14 @@ test('a canvas dropped on the middle of another one goes on a main canvas with i
     await until(() => onMainCanvas().length === 2);
 
     expect(membersKept()).toEqual([['shop', 'api']]);
+});
+
+test('a project opens on the main canvas it had on screen', async () => {
+    shownMainCanvas('fake-machine', FAKE_PROJECT.projectId).write({ id: 'both', camera: null });
+
+    machine = new FakeMachine();
+    kept = keepMainCanvases(machine, [orders()]);
+    canvas = await openCanvasPage(machine, VIEWS, (host) => host.querySelector('[data-main-canvas-ground]') !== null);
+
+    expect(onMainCanvas()).toEqual(['shop', 'api']);
 });
