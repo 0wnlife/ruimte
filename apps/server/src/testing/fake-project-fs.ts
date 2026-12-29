@@ -57,8 +57,6 @@ export class FakeProjectFs implements ProjectFs {
     readonly path = posix;
     /* Every program asked for, in order. */
     readonly ran: Array<{ argv: string[]; options: RunOptions }> = [];
-    /* The ports `connect` finds something on. */
-    readonly listening = new Set<number>();
     private readonly nodes = new Map<string, Node>();
     private readonly refused = new Map<string, FsErrorCode>();
     private readonly watches = new Set<Watch>();
@@ -208,10 +206,6 @@ export class FakeProjectFs implements ProjectFs {
         await this.mkdir(folder, { recursive: true, mode: 0o700 });
 
         return folder;
-    }
-
-    async connect(_host: string, port: number): Promise<boolean> {
-        return this.listening.has(port);
     }
 
     async mkdir(path: string, options: { recursive: boolean; mode?: number }): Promise<void> {

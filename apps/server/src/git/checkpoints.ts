@@ -10,7 +10,7 @@ import { addAll } from './add-all.ts';
 import { diffTrees } from './diff.ts';
 import { currentGit, gitCacheKey, gitInside, gitPaths } from './executor.ts';
 import { copyRepoFile, gitPrinted, removeRepoFile, repoFileExists, repoKind } from './repo-files.ts';
-import { git, GitError, gitOrThrow, leavingOut, repositoryRoot, runGit, toplevel, verifyRev } from './run.ts';
+import { git, GitError, gitOrThrow, leavingOut, repositoryRoot, runGit, toplevel, verifyRev, machineStateIn, type LeftOut } from './run.ts';
 
 export interface CheckpointService {
     take(cwd: string): Promise<string | null>;
@@ -146,16 +146,11 @@ const queue = new KeyedSerializer();
  */
 export class Checkpoints implements CheckpointService {
     readonly root: string;
-    private readonly machineHome: MachineHome;
+    private readonly leftOut: LeftOut;
 
     constructor(home: string, machineHome: MachineHome) {
         this.root = homeFolder(home, 'checkpoints');
-        this.machineHome = machineHome;
-    }
-
-    /* The machine's own state under a checkout; inside an environment there is none. */
-    private async leftOut(top: string): Promise<string[]> {
-        return gitInside() ? [] : await this.machineHome.stateWithin(top);
+        this.leftOut = machineStateIn(machineHome);
     }
 
     /* The tree of the working tree as it is now, or null when there is nothing to checkpoint. */

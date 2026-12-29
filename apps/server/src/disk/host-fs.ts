@@ -1,6 +1,5 @@
 import { constants } from 'node:fs';
 import { chmod, copyFile, link, lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
-import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { posix, win32 } from 'node:path';
 import { SYSTEM_WATCH, type WatchSeams } from '@adecore/agents';
@@ -209,20 +208,6 @@ async function renameTo(from: string, to: string, noReplace: boolean): Promise<v
     await unlink(from);
 }
 
-function connects(host: string, port: number, timeoutMs: number): Promise<boolean> {
-    return new Promise((done) => {
-        const socket = createConnection({ host, port });
-        const finish = (accepted: boolean): void => {
-            socket.destroy();
-            done(accepted);
-        };
-
-        socket.setTimeout(timeoutMs, () => finish(false));
-        socket.once('connect', () => finish(true));
-        socket.once('error', () => finish(false));
-    });
-}
-
 /* What a refused start calls the program; nothing for git, and for `gh`, which runs git itself in the folder it starts in. */
 function nameOf(paths: PathFlavor, program = ''): string | undefined {
     return program === 'git' || program === 'gh' ? undefined : paths.basename(program);
@@ -258,7 +243,6 @@ export function createHostFs(seams: HostFsSeams): ProjectFs {
         deleteTree: (path) => guarded(() => rm(path, { recursive: true })),
         scratch: () => guarded(async () => await realpath(await mkdtemp(paths.join(tmpdir(), 'ruimte-')))),
         watch: (root, options, listener) => watchHost(seams.watch, paths, root, options, listener),
-        connect: (host, port, { timeoutMs }) => connects(host, port, timeoutMs),
         run,
         spawn: (argv, options) => collectRun(run, argv, options)
     };

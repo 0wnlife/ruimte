@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
-import { connect, createServer, type AddressInfo } from 'node:net';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnChatProcess } from '@adecore/agents/chat';
+import { spawnChatProcess, type SpawnChatProcess } from '@adecore/agents/chat';
 import { ProjectFsError } from '../disk/fs-error.ts';
+import { hostFs } from '../disk/host-fs.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { withScratch, type FsChange } from '../disk/project-fs.ts';
 import { startGuestFs, type GuestFs } from './guest-client.ts';
@@ -62,27 +63,28 @@ const runtimes = (['node', 'bun'] as const).filter((runtime) => Bun.which(runtim
 for (const runtime of runtimes) {
     describe.skipIf(process.platform === 'win32')(`the file guest under ${runtime}`, () => {
         const root = join(base, runtime);
+        const bin = join(base, `${runtime}-bin`);
         let guest: GuestFs;
+        const startGuest = (prefix: string[] = [], spawn: SpawnChatProcess = spawnChatProcess): Promise<GuestFs> =>
+            startGuestFs({
+                place: { kind: 'environment', id: projectKey(runtime), life: 1 },
+                prefix,
+                joinsArguments: false,
+                roots: [root],
+                spawn,
+                env: { PATH: bin },
+                cwd: base
+            });
 
         test('starts and answers', async () => {
             await mkdir(root);
             // Only this runtime on the PATH the guest's `sh` looks in first, so `bun` gets its own turn.
-            const bin = join(base, `${runtime}-bin`);
-
             await mkdir(bin);
             await symlink(Bun.which(runtime)!, join(bin, runtime));
             for (const tool of ['sh', 'git', 'cat', 'sleep', 'head', 'mkfifo', 'yes', 'sha256sum']) {
                 await symlink(Bun.which(tool)!, join(bin, tool));
             }
-            guest = await startGuestFs({
-                place: { kind: 'environment', id: projectKey(runtime), life: 1 },
-                prefix: [],
-                joinsArguments: false,
-                roots: [root],
-                spawn: spawnChatProcess,
-                env: { PATH: bin },
-                cwd: base
-            });
+            guest = await startGuest();
             expect(guest.path.sep).toBe('/');
         });
 
@@ -207,18 +209,6 @@ for (const runtime of runtimes) {
             }
         });
 
-        test('knows whether something listens on a port', async () => {
-            const server = createServer();
-
-            await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-
-            const { port } = server.address() as AddressInfo;
-
-            expect(await guest.connect('127.0.0.1', port, { timeoutMs: 2_000 })).toBe(true);
-            await new Promise((done) => server.close(done));
-            expect(await guest.connect('127.0.0.1', port, { timeoutMs: 2_000 })).toBe(false);
-        });
-
         test('runs a program inside a root', async () => {
             const result = await guest.spawn(['git', '--version'], { cwd: root, timeoutMs: null });
 
@@ -312,6 +302,60 @@ for (const runtime of runtimes) {
             await rm(watched, { recursive: true });
             await until(() => ends.length > 0);
             expect(ends).toEqual(['not-found']);
+        });
+
+        test('a program it cannot start for lack of file descriptors fails alone', async () => {
+            const few = await startGuest(['sh', '-c', 'ulimit -n 40; exec "$@"', 'sh']);
+
+            try {
+                const controller = new AbortController();
+                const runs = Array.from({ length: 30 }, () =>
+                    few.spawn(['sleep', '60'], { cwd: root, timeoutMs: null, signal: controller.signal }).then(
+                        () => 'ran',
+                        (e: unknown) => (e as ProjectFsError).code
+                    )
+                );
+                // A refusal comes at once; the ones that started end with the cancel.
+                expect(await Promise.race(runs)).toBe('not-started');
+                controller.abort();
+                expect([...new Set(await Promise.all(runs))].sort()).toEqual(['not-started', 'ran']);
+                expect((await few.stat(root)).kind).toBe('directory');
+            } finally {
+                few.end();
+            }
+        });
+
+        test.each(['SIGTERM', 'SIGHUP'] as const)('takes along what it started when %s ends it', async (signal) => {
+            let pid = 0;
+            const signaled = await startGuest([], (given) => {
+                const child = spawnChatProcess(given);
+
+                pid = child.pid;
+
+                return child;
+            });
+            const scratch = await signaled.scratch();
+            let started = '';
+            const running = codeOf(
+                signaled.run(['sh', '-c', 'trap "" TERM; sleep 60 & echo $!; wait; wait'], {
+                    cwd: root,
+                    timeoutMs: null,
+                    stdout: { maxBytes: null, past: 'stop' },
+                    stderr: { maxBytes: null, past: 'stop' },
+                    onOutput: (chunk) => {
+                        started += new TextDecoder().decode(chunk);
+                    }
+                })
+            );
+
+            await until(() => started.endsWith('\n'));
+            process.kill(pid, signal);
+            // A second one while it cleans up changes nothing.
+            process.kill(pid, signal);
+            await signaled.ended;
+            await running;
+            await until(() => !isRunning(Number(started)));
+            expect(await codeOf(hostFs.stat(scratch))).toBe('not-found');
         });
 
         test('ends, and every call after it fails with the reason', async () => {

@@ -36,7 +36,7 @@ import type { OneShotOptions } from '../git/one-shot.ts';
 import { listRefs, readRefCommit } from '../git/refs.ts';
 import { cachedRepos } from '../git/repo-cache.ts';
 import { resolveWithAgent } from '../git/resolve-ai.ts';
-import { GitError, toplevel, type LeftOut } from '../git/run.ts';
+import { GitError, machineStateIn, toplevel } from '../git/run.ts';
 import { discardPaths, stagePaths, unstagePaths } from '../git/stage.ts';
 import type { GitStatusWatcher } from '../git/status-watcher.ts';
 import { mergeBaseWith } from '../git/status.ts';
@@ -173,8 +173,7 @@ function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, deps: GitDep
         textModels
     } = deps;
     // A checkout may hold the home, so what runs over all of it leaves the machine's state out and keeps the open folders.
-    // Inside an environment there is no state of the machine to leave out.
-    const leftOut: LeftOut = async (top) => (gitInside() ? [] : await machineHome.stateWithin(top));
+    const leftOut = machineStateIn(machineHome);
     const actions = new GitActions(leftOut);
     const identities = new IdentityReader();
 

@@ -7,7 +7,7 @@ import type { GitRepo, GitReposResult, UncopiedFile, Worktree, WorktreeWork } fr
 import { homeFolder } from '@ruimte/service/home';
 import { ClientSinks } from '../client-sinks.ts';
 import { isHidden, orAbsent } from '../disk/fs-error.ts';
-import { storedKey, storedPlace } from '../disk/fs-place.ts';
+import { storedKey } from '../disk/fs-place.ts';
 import { errorText } from '../error-text.ts';
 import type { SessionSink } from '../wire.ts';
 import { trustGitFolder } from './bare-repository.ts';
@@ -181,7 +181,7 @@ export async function stopOrRefuse(
 type ChoosePort = (projectId: string, path: string, wanted?: number) => Promise<number | null>;
 
 /* What the worktrees need to know of work that came from another machine, which a folder cut from it carries along. */
-interface ForeignWork {
+export interface ForeignWork {
     /* The local branches whose work another machine sent. */
     branches(): readonly string[];
     /* The folders made from such work, whatever branch they are on now. */
@@ -205,8 +205,6 @@ export class Worktrees {
     private readonly checkoutRoot: () => string | null;
     private readonly agents: WorktreeAgents;
     private readonly foreign: ForeignWork | undefined;
-    // Per environment (`storedPlace`), the worktree folder a person chose there; null keeps them beside the repository.
-    private insideRoot: (environment: string) => string | null = () => null;
     private readonly now: () => number;
     private readonly listRepos: (folder: string) => Promise<GitReposResult>;
     readonly sets: WorktreeSetRegister;
@@ -240,26 +238,19 @@ export class Worktrees {
         this.now = now;
     }
 
-    /* Where new checkouts of repositories inside an environment go, read for each one. */
-    rootsInside(rootOf: (environment: string) => string | null): void {
-        this.insideRoot = rootOf;
-    }
-
     /*
      * The folder the worktrees made here lie under: the machine's worktree folder, or inside an environment the
      * one for this repository. `main` is needed only inside, where every repository has its own.
      */
     checkoutFolder(main?: string): string {
-        const environment = storedPlace(currentGit().fs.place);
-
-        if (environment === null) {
+        if (!gitInside()) {
             return this.checkoutRoot() ?? this.root;
         }
         if (main === undefined) {
             throw new GitError('git-failed', 'Inside an environment every repository has a worktree folder of its own.');
         }
 
-        return insideWorktreeFolder(main, this.insideRoot(environment));
+        return insideWorktreeFolder(main);
     }
 
     subscribe(clientId: string, sink: SessionSink): () => void {

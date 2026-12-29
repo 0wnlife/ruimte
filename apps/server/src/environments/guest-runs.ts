@@ -9,7 +9,7 @@ import type { GuestLink } from './guest-link.ts';
  */
 
 // Runs without a deadline take no place among the calls, so a push that waits on a network never holds up a read. They
-// have this limit instead, since each is a process inside that nothing else ends.
+// have this limit instead, since each is a process inside that nothing else ends; the rest wait their turn.
 export const GUEST_MAX_UNBOUNDED_RUNS = 64;
 
 // How long the guest may take to answer after it stopped a program on its own deadline.
@@ -22,10 +22,22 @@ export function base64(bytes: Uint8Array): string {
     return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
 }
 
+function canceled(program: string): ProjectFsError {
+    return new ProjectFsError('canceled', `${program} was canceled before it started.`);
+}
+
+function refuseCanceled(program: string, signal: AbortSignal | undefined): void {
+    if (signal?.aborted === true) {
+        throw canceled(program);
+    }
+}
+
 export class GuestRuns {
     private readonly link: GuestLink;
     private readonly outputs = new Map<number, RunOptions['onOutput']>();
     private unbounded = 0;
+    /* The runs without a deadline that wait for a place, first come first. */
+    private readonly waiting: Array<() => void> = [];
 
     constructor(link: GuestLink) {
         this.link = link;
@@ -45,9 +57,7 @@ export class GuestRuns {
         if (program === undefined) {
             throw new ProjectFsError('not-started', 'There is nothing to run.');
         }
-        if (signal?.aborted === true) {
-            throw new ProjectFsError('canceled', `${program} was canceled before it started.`);
-        }
+        refuseCanceled(program, signal);
         if (timeoutMs !== null) {
             if (!(timeoutMs > 0 && timeoutMs <= MAX_TIMEOUT_MS)) {
                 throw new ProjectFsError('failed', `${program} cannot be given ${timeoutMs} ms.`);
@@ -55,15 +65,42 @@ export class GuestRuns {
 
             return await this.start(argv, options);
         }
-        if (this.unbounded >= GUEST_MAX_UNBOUNDED_RUNS) {
-            throw new ProjectFsError('busy', `This environment already runs ${GUEST_MAX_UNBOUNDED_RUNS} programs. Try again once one is done.`);
+        if (this.unbounded < GUEST_MAX_UNBOUNDED_RUNS) {
+            this.unbounded++;
+        } else {
+            await this.place(program, signal);
         }
-        this.unbounded++;
         try {
+            // Canceled between the end that made room and here, where nothing listened to it.
+            refuseCanceled(program, signal);
+
             return await this.start(argv, options);
         } finally {
-            this.unbounded--;
+            const next = this.waiting.shift();
+
+            if (next === undefined) {
+                this.unbounded--;
+            } else {
+                next();
+            }
         }
+    }
+
+    /* Resolves once a program that ended hands its place on; an abort takes the one that waits out of the queue. */
+    private place(program: string, signal: AbortSignal | undefined): Promise<void> {
+        return new Promise((resolve, reject) => {
+            const take = (): void => {
+                signal?.removeEventListener('abort', leave);
+                resolve();
+            };
+            const leave = (): void => {
+                this.waiting.splice(this.waiting.indexOf(take), 1);
+                reject(canceled(program));
+            };
+
+            this.waiting.push(take);
+            signal?.addEventListener('abort', leave, { once: true });
+        });
     }
 
     private async start(argv: readonly string[], options: RunOptions): Promise<RunResult> {

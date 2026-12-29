@@ -59,6 +59,10 @@ function folderHere(sources: AgentLists, cwd: string): InsideFolder {
     return environment === null ? { kind: 'at', path: cwd } : sources.folderInside(environment, cwd);
 }
 
+function cannotTell(where: string): GitError {
+    return new GitError('agent-working', `Ruimte cannot tell whether an agent that runs works in ${where}. Stop the agents first.`);
+}
+
 /*
  * The chats and terminals working in a worktree, as the daemon sees them: every one whose folder is
  * inside it, and the node the worktree was made for wherever its folder is now.
@@ -75,7 +79,7 @@ export function worktreeAgents(sources: WorktreeAgentSources): WorktreeAgents {
                     const folder = folderHere(sources, agent.cwd);
 
                     if (folder.kind === 'unknown' && agent.live) {
-                        throw new GitError('agent-working', `Ruimte cannot tell whether an agent that runs works in ${path}. Stop the agents first.`);
+                        throw cannotTell(path);
                     }
 
                     return folder.kind === 'at' && gitWithin(path, folder.path);
@@ -89,7 +93,8 @@ export function worktreeAgents(sources: WorktreeAgentSources): WorktreeAgents {
 /*
  * The nodes of the agents in a turn on the files of these checkouts, one that waits for an approval included.
  * An agent works in every repository of its folder, so one in a folder of several counts for each. One in a
- * worktree or a repository nested in a checkout does not count for the checkout around it.
+ * worktree or a repository nested in a checkout does not count for the checkout around it. Throws while it cannot be
+ * told of one of them, since a person asks this before they change those files.
  */
 export async function agentsWorkingIn(
     sources: AgentLists,
@@ -106,18 +111,21 @@ export async function agentsWorkingIn(
     };
 
     const working = everyAgent(sources).filter((agent) => agent.working || agent.waiting);
+    const folders = working.map((agent) => folderHere(sources, agent.cwd));
+
+    if (folders.some((folder) => folder.kind === 'unknown')) {
+        throw cannotTell(checkouts.join(', '));
+    }
 
     const [asked, ...lists] = await Promise.all([
         sameSpelling(checkouts),
-        ...working.map(async (agent) => {
+        ...folders.map(async (folder) => {
+            if (folder.kind !== 'at') {
+                return new Set<string>();
+            }
+
             try {
-                const folder = folderHere(sources, agent.cwd);
-
-                if (folder.kind !== 'at') {
-                    return new Set<string>();
-                }
-
-                const { repos } = await withinLimit(reposOf(folder.path), LOOKUP_LIMIT_MS, () => new Error(`Reading ${agent.cwd} takes too long.`));
+                const { repos } = await withinLimit(reposOf(folder.path), LOOKUP_LIMIT_MS, () => new Error(`Reading ${folder.path} takes too long.`));
 
                 return await sameSpelling(repos.map((repo) => repo.path));
             } catch {
