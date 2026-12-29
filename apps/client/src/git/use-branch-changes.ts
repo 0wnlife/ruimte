@@ -25,10 +25,16 @@ export interface ShownCheckout {
     readonly branch: string | null;
 }
 
+export interface UnreachableHost {
+    readonly reason: HostUnreachableReason;
+    /* Whether the host's CLI ran inside an environment, where a person signs in too. */
+    readonly inside: boolean;
+}
+
 export interface BranchChanges {
     /* The pull request of the branch a folder has out, null while there is none to show. */
     of(checkout: ShownCheckout): HostBranchChange | null;
-    readonly unreachable: HostUnreachableReason | null;
+    readonly unreachable: UnreachableHost | null;
     /* `retry` asks a host again that was out of reach a moment ago. */
     ask(retry: boolean): void;
 }
@@ -36,7 +42,7 @@ export interface BranchChanges {
 interface Held {
     readonly endpointId: string;
     readonly byCheckout: Readonly<Record<string, HostBranchChange>>;
-    readonly unreachable: HostUnreachableReason | null;
+    readonly unreachable: UnreachableHost | null;
 }
 
 const BLANK: Omit<Held, 'endpointId'> = { byCheckout: {}, unreachable: null };
@@ -81,7 +87,7 @@ export function useBranchChanges(shown: readonly ShownCheckout[]): BranchChanges
         let stopped = false;
         let timer = 0;
 
-        const settle = ({ branches, unreachable }: FromMachine<HostBranchesResult>): void => {
+        const settle = ({ branches, unreachable, unreachableInside }: FromMachine<HostBranchesResult>): void => {
             const changes = new Map(branches.map(({ cwd, change }) => [cwd, change && readable(change)]));
 
             setHeld((last) => {
@@ -97,9 +103,12 @@ export function useBranchChanges(shown: readonly ShownCheckout[]): BranchChanges
                     }
                 }
 
-                const reason = unreachable === undefined ? null : (knownWord(HostUnreachableReasonSchema.options, unreachable) ?? 'gh-failed');
+                const host =
+                    unreachable === undefined
+                        ? null
+                        : { reason: knownWord(HostUnreachableReasonSchema.options, unreachable) ?? 'gh-failed', inside: unreachableInside === true };
 
-                return { endpointId, byCheckout, unreachable: reason };
+                return { endpointId, byCheckout, unreachable: host };
             });
         };
 

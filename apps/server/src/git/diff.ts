@@ -16,7 +16,7 @@ import { isBelow } from '../disk/paths.ts';
 import { readAll, withScratch } from '../disk/project-fs.ts';
 import { addAll } from './add-all.ts';
 import { GIT } from './bare-repository.ts';
-import { currentGit, gitPaths, gitWithin } from './executor.ts';
+import { currentGit, gitPath, gitPaths, gitWithin } from './executor.ts';
 import { readCommit } from './log.ts';
 import { copyRepoFile } from './repo-files.ts';
 import { git, gitDirsOf, leavingOut, pinCommit, runGit, runGitBytes, toplevel, verifyRev, GitError, LEAVE_NOTHING_OUT, type LeftOut } from './run.ts';
@@ -642,7 +642,7 @@ export async function diffCheckout(cwd: string, from: string | null, leftOut: Le
             // A checkout without an index yet starts from an empty one, and git then hashes every file.
             await bestEffort('copyFile', copyRepoFile(gitPaths().join(dirs.own, 'index'), index));
         }
-        const env = { GIT_INDEX_FILE: index };
+        const env = { GIT_INDEX_FILE: gitPath(index) };
         if (!(await addAll(top, env, paths))) {
             throw new GitError('git-failed', `Could not read the working tree of ${top}.`);
         }

@@ -58,6 +58,7 @@ export const agentFeature = defineAgentFeature({
                         remoteProjectId: link.remoteProjectId,
                         ready: remote.machines.get(link.machineId) !== null
                     })),
+                worksOnMachine: (projectId) => store.worksOnMachine(projectId),
                 give: (projectId, nodeId, payload) => enqueue(projectId, nodeId, { kind: 'start-remote-agent', payload })
             }
         };

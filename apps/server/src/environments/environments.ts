@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs';
 import type { Socket } from 'node:net';
 import { spawnChatProcess, type SpawnChatProcess } from '@adecore/agents/chat';
 import { isWithin } from '@adecore/utils/path';
-import { ANSWER_TIMEOUT_MS, type EnvironmentManageAction } from '@ruimte/contracts';
+import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_PATH, MAX_WORKTREES_INSIDE, type EnvironmentManageAction } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
 import { projectKey } from '../disk/place-key.ts';
 import { errorText } from '../error-text.ts';
@@ -128,6 +128,7 @@ export class Environments {
             writing: () => this.writing(),
             files: (projectId) => this.prepared.get(projectId)?.files,
             notReady: (projectId) => this.places.notReady(projectId),
+            keepWorktrees: (projectId, repository, worktrees) => this.keepWorktrees(projectId, repository, worktrees),
             settled: async (projectId) => await this.refreshing.get(projectId)?.done
         });
         this.installs = new EnvironmentInstalls(runner, this.agents, {
@@ -264,6 +265,10 @@ export class Environments {
             failure = failed(projectId, provider.id, e);
         }
         this.controlling.delete(control);
+        if (failure === null && (action === 'rebuild' || action === 'remove')) {
+            this.bindings.lostWorktrees(projectId, provider.id);
+            this.saveSeen();
+        }
 
         // Bound elsewhere while it ran: how it ended is no news about the environment the project has now.
         if (this.bindingOf(projectId) === provider.id) {
@@ -271,7 +276,7 @@ export class Environments {
             if (failure !== null) {
                 this.announce(failure);
 
-                return this.withCopies(failure);
+                return this.withLosses(failure);
             }
         }
 
@@ -288,7 +293,7 @@ export class Environments {
 
         this.announce(status);
 
-        return this.withCopies(status);
+        return this.withLosses(status);
     }
 
     /* Asks the provider and, when it runs, makes it ready: one at a time per project and generation, every caller sharing it. */
@@ -301,7 +306,7 @@ export class Environments {
         }
 
         const done = this.refreshNow(projectId, generation)
-            .then((status) => this.withCopies(status))
+            .then((status) => this.withLosses(status))
             .finally(() => {
                 if (this.refreshing.get(projectId)?.done === done) {
                     this.refreshing.delete(projectId);
@@ -640,11 +645,42 @@ export class Environments {
     }
 
     /* With what a person has to know before the environment is rebuilt or removed, in any state. */
-    private withCopies(status: EnvironmentStatus): EnvironmentStatus {
-        const { projectId, environment } = status;
-        const copied = environment !== null && this.bindings.accountsCopied(projectId, environment);
+    withLosses(status: EnvironmentStatus): EnvironmentStatus {
+        const { accountsCopied: _copied, worktreesInside: _worktrees, ...rest } = status;
+        const { projectId, environment } = rest;
 
-        return copied ? { ...status, accountsCopied: true } : status;
+        if (environment === null) {
+            return rest;
+        }
+
+        const worktrees = this.bindings
+            .worktreesInside(projectId, environment)
+            .filter((path) => path.length <= MAX_ENVIRONMENT_PATH)
+            .slice(0, MAX_WORKTREES_INSIDE);
+
+        return {
+            ...rest,
+            ...(this.bindings.accountsCopied(projectId, environment) ? { accountsCopied: true } : {}),
+            ...(worktrees.length === 0 ? {} : { worktreesInside: worktrees })
+        };
+    }
+
+    private keepWorktrees(projectId: string, repository: string, worktrees: readonly string[]): void {
+        const environment = this.bindingOf(projectId);
+
+        if (environment !== null) {
+            this.bindings.listedWorktrees(projectId, environment, repository, worktrees);
+            this.saveSeen();
+        }
+    }
+
+    /* What was only seen costs no answer when it cannot be written: it counts until a restart, and the next write takes it along. */
+    private saveSeen(): void {
+        try {
+            this.bindings.save();
+        } catch (e) {
+            this.options.log(`Writing down the worktrees inside an environment failed: ${errorText(e)}`);
+        }
     }
 
     private readyStatus(projectId: string): EnvironmentStatus {
@@ -673,7 +709,7 @@ export class Environments {
 
     /* What a control under way is announced as, and what its request answers. */
     controllingStatus(projectId: string, environment: string, action: EnvironmentAction): EnvironmentStatus {
-        return this.withCopies({ projectId, environment, state: controlState(action), ready: false, busy: true });
+        return this.withLosses({ projectId, environment, state: controlState(action), ready: false, busy: true });
     }
 
     /* The placements of providers that are gone or were defined again, which may run a different exec than the one prepared. */
@@ -707,7 +743,7 @@ export class Environments {
         } else {
             this.failures.delete(status.projectId);
         }
-        const told = this.withCopies(status);
+        const told = this.withLosses(status);
 
         for (const listener of this.listeners) {
             listener(told);

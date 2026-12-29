@@ -2,7 +2,9 @@ import { describe, expect, spyOn, test } from 'bun:test';
 import type { Schedule } from '@adecore/agents';
 import type { GitStatus } from '@ruimte/contracts';
 import { ProjectFsError } from '../disk/fs-error.ts';
+import { hostFs } from '../disk/host-fs.ts';
 import { projectKey } from '../disk/place-key.ts';
+import type { FsLookup } from '../disk/project-fs.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { answer, scriptedGit } from '../testing/scripted-git.ts';
 import type { SessionEvent } from '../wire.ts';
@@ -161,5 +163,64 @@ describe('the status watcher inside an environment', () => {
 
         expect(readIn).toEqual([`${projectKey('one')}\x002\0${ROOT}`]);
         expect(watcher.watched).toBe(1);
+    });
+});
+
+describe.skipIf(process.platform === 'win32')('a watched folder of the machine whose project moves', () => {
+    const mounted = () =>
+        new FakeProjectFs({
+            place: { kind: 'mounted', id: projectKey('one'), life: 1 },
+            spawn: scriptedGit({
+                'rev-parse --show-toplevel': answer(`${ROOT}\n`),
+                'ls-files -z': answer('a.ts\0'),
+                'rev-parse --path-format=absolute --git-common-dir': answer(`${ROOT}/.git\n`),
+                'check-ignore': answer('', 1)
+            })
+        }).seed({ [`${ROOT}/a.ts`]: 'a' });
+    const at = (lookup: FsLookup) => async (): Promise<FsLookup> => lookup;
+
+    test('goes on inside, and tells its client the status read there', async () => {
+        const fs = mounted();
+        const { watcher, events, readIn, settle } = watcherOf();
+
+        watcher.expect('c1', ROOT);
+        await watcher.placeAgain(at({ kind: 'not-ready', reason: 'stopped' }));
+        expect(fs.ran).toEqual([]);
+        await watcher.placeAgain(at({ kind: 'ready', fs }));
+
+        expect(readIn).toEqual([`${projectKey('one')}\x001\0${ROOT}`]);
+        expect(events.map((event) => event.event)).toEqual(['git.status', 'git.changed']);
+        fs.touch(`${ROOT}/a.ts`);
+        await settle();
+        expect(events.at(-1)?.payload).toEqual({ cwd: ROOT, changedPaths: [`${ROOT}/a.ts`] });
+    });
+
+    test('stops where it ran while its environment is not ready, and its client hears that it moved', async () => {
+        const fs = mounted();
+        const { watcher, events, readIn, waiting } = watcherOf();
+
+        await onGit(gitExecutorOn(fs), () => watcher.watch('c1', ROOT));
+        await watcher.placeAgain(at({ kind: 'not-ready', reason: 'stopped' }));
+        fs.touch(`${ROOT}/a.ts`);
+
+        expect(events).toEqual([{ event: 'git.changed', payload: { cwd: ROOT } }]);
+        expect(watcher.watched).toBe(0);
+        expect(waiting()).toBe(0);
+        expect(readIn).toEqual([]);
+        // A second notice of the same state is no news.
+        await watcher.placeAgain(at({ kind: 'not-ready', reason: 'stopped' }));
+        expect(events).toHaveLength(1);
+    });
+
+    test('is watched no more for a client that left while it waited', async () => {
+        const fs = mounted();
+        const { watcher, events } = watcherOf();
+
+        watcher.expect('c1', ROOT);
+        onGit(gitExecutorOn(hostFs), () => watcher.unwatch('c1', ROOT));
+        await watcher.placeAgain(at({ kind: 'ready', fs }));
+
+        expect(events).toEqual([]);
+        expect(watcher.expects('c1', ROOT)).toBe(false);
     });
 });

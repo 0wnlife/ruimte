@@ -7,6 +7,7 @@ import { hostFs } from '../disk/host-fs.ts';
 import { projectKey, type PlaceKey } from '../disk/place-key.ts';
 import { BOOT_SCRIPT } from '../environments/boot.ts';
 import { MountedFs } from '../environments/mounted-fs.ts';
+import { PathMap } from '../environments/path-map.ts';
 import type { Placement } from '../environments/placement.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
@@ -69,15 +70,15 @@ async function linkedRig({
             return { code: 0, stdout: new TextEncoder().encode(there.join('')), stderr: '' };
         }
     }).seed({ [`${INSIDE}/src/a.ts`]: TEXT });
-    const mounts = [{ host: app, inside: INSIDE }];
-    const mounted = new MountedFs(fs, { id: KEY, life: 1, mounts, title: 'Box' });
+    const paths = new PathMap(KEY, [{ host: app, inside: INSIDE }]);
+    const mounted = new MountedFs(fs, { life: 1, paths, title: 'Box' });
     const placement: Placement = {
         environment: 'ext/box',
         title: 'Box',
         tty: ['box', '-it'],
         pipe: ['box', '-i'],
         joinsArguments: false,
-        mounts,
+        paths,
         path: '/usr/bin',
         clis: new Set(),
         sharesSignIn: true,

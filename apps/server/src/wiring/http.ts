@@ -56,7 +56,6 @@ import type { ArtifactsBundle } from './artifacts.ts';
 import type { ClientsBundle } from './clients.ts';
 import type { DevicesBundle } from './devices.ts';
 import type { EnvironmentsBundle } from './environments.ts';
-import { insidePlacesOf } from './inside-places.ts';
 import type { MachineBundle } from './machine.ts';
 import type { NetworkBundle } from './network.ts';
 import type { PowerBundle } from './power.ts';
@@ -107,7 +106,7 @@ function daemonRoutes(input: HttpInput): Route<SocketData>[] {
     const { identity, auth, handshake, access, machineHome } = machine;
     const { sessions, chatManager, context } = agents;
     const { brokerSwitch } = network;
-    const inside = insidePlacesOf(input);
+    const inside = input.environments.inside;
     // What a route only the local secret reaches answers before it does anything: null to go on.
     const refuseUnlessOwner = async (request: Request, remote: string, method: 'GET' | 'POST'): Promise<Response | null> => {
         if (request.method !== method) {

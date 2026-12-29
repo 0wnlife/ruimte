@@ -107,7 +107,7 @@ function spawnInside({ placement, cwd }: InsideLookup, spec: LanguageProcessSpec
     // Only what the kind sets goes inside, with the PATH of the login shell there; what a person saved wins over both.
     const env = {
         ...(placement.path === '' ? {} : { PATH: placement.path }),
-        ...insideVariables({ base: spec.env, approved: spec.approvedEnv }, {}, placement.mounts)
+        ...insideVariables({ base: spec.env, approved: spec.approvedEnv }, {}, (path) => placement.paths.toInside(path))
     };
     const inside = deps.processIn(placement, 'lsp');
     const command = insideCommand(

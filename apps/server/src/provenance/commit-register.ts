@@ -2,10 +2,11 @@ import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { KeyedSerializer } from '@adecore/utils/async';
 import { isNotFound } from '@adecore/utils/errors';
-import { fileExists, writeAtomic } from '@adecore/utils/fs';
+import { writeAtomic } from '@adecore/utils/fs';
 import { ProvenanceCommitChatSchema } from '@ruimte/contracts';
 import { z } from 'zod';
 import { FileCache } from '../disk/file-cache.ts';
+import { isGone } from '../fs/inside-lookup.ts';
 import { folderKey } from '../git/checkpoints.ts';
 import { readRecords } from '../git/record-file.ts';
 import type { Reclaimed } from '../maintenance/maintenance.ts';
@@ -124,7 +125,7 @@ export async function sweepCommitChats(home: string, now: number, signal: AbortS
     for (const name of await readdir(dir).catch(() => [])) {
         const main = await mainOf(join(dir, name));
 
-        if (main !== null && !(await fileExists(main))) {
+        if (main !== null && (await isGone(main))) {
             gone.add(name);
         }
     }

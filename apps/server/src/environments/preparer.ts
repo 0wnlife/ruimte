@@ -2,9 +2,11 @@ import { realpath } from 'node:fs/promises';
 import type { Socket } from 'node:net';
 import type { AgentKind } from '@ruimte/contracts';
 import { mergeHooks, posixHookPlace } from '../agents/install.ts';
+import { projectKey } from '../disk/place-key.ts';
 import type { AgentsInside } from './agents-inside.ts';
 import { hooksInput, insideCommand, insidePath, PREPARE_SCRIPT, preparedOf, WRITE_HOOKS_SCRIPT, type Mount } from './boot.ts';
 import type { InsideRunner } from './inside-runner.ts';
+import { PathMap } from './path-map.ts';
 import type { InsideExec, Placement } from './placement.ts';
 import type { EnvironmentProvider, EnvironmentTarget } from './provider.ts';
 import { Relay, relayGuestArgs, SharedRelays, type RelayLease } from './relay.ts';
@@ -110,7 +112,8 @@ export class EnvironmentPreparer {
             ...exec,
             environment: provider.id,
             tty,
-            mounts: shared,
+            // Every folder both as the provider named it and as its real path, since a lookup compares real paths.
+            paths: new PathMap(projectKey(target.projectId), shared),
             path: printed.path,
             clis: new Set(printed.found),
             sharesSignIn,

@@ -5,6 +5,13 @@ import type { PeerLinks } from '../../projects/peer-links.ts';
 import type { ClientConnection } from '../../wire.ts';
 
 /*
+ * Why work from another machine never runs in a project that is bound to an environment: its checkout, its bundle and its
+ * worktrees are made with git on this machine, which never runs in a folder an environment can write.
+ */
+export const PEER_PROJECT_INSIDE =
+    'The work of this project runs inside an environment, and work from another machine is taken only by a project whose work runs on this machine. Link such a project instead';
+
+/*
  * The machine behind this client, once a person here linked a project to it. Every `peer.*` request starts with
  * this: being let in as a peer grants nothing, and without a link the machine gets `peer-not-linked`.
  * A client that is no peer is refused here too: the dispatcher lets it through.

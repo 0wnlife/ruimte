@@ -29,9 +29,9 @@ import {
 } from '../context/context-note.ts';
 import { RUIMTE_UI_FENCE } from '../context/ui-fence.ts';
 import { isPathSegment } from '../disk/path-segment.ts';
-import { realOrNull } from '../disk/real-path.ts';
 import { CHAT_ID_VARIABLE } from '../environments/start-owner.ts';
 import { errorText } from '../error-text.ts';
+import { isGone } from '../fs/inside-lookup.ts';
 import { passedOverNote, type ProjectAccountChooser } from '../projects/project-accounts.ts';
 import { attachedReferences, type Reference } from '../projects/references.ts';
 import { CHAT_TOKEN_VARIABLE, MCP_URL_VARIABLE, mcpUrlOf } from '../ruimte-mcp.ts';
@@ -512,7 +512,7 @@ export class ChatManager {
      */
     private async fallbackFolderOf(chatId: string, info: ChatInfo): Promise<{ cwd: string; during: () => Promise<void> } | null> {
         const folder = this.facts.projectFolder(chatId);
-        if (folder === null || (await realOrNull(info.cwd)) !== null) {
+        if (folder === null || !(await isGone(info.cwd))) {
             return null;
         }
         return {

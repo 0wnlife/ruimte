@@ -6,6 +6,7 @@ import { projectKey } from '../disk/place-key.ts';
 import type { FsLookup } from '../disk/project-fs.ts';
 import type { Surroundings } from '../environments/environments.ts';
 import { MountedFs } from '../environments/mounted-fs.ts';
+import { PathMap } from '../environments/path-map.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { detectLaunches, PlaceUnknown } from './detect.ts';
@@ -16,7 +17,7 @@ const NOT_READY = { kind: 'not-ready', reason: 'Docker is not ready' } as const;
 const makeFolder = tempHomes('ruimte-spelling-');
 
 function work(...mounts: { host: string; inside: string }[]): FsLookup {
-    return { kind: 'ready', fs: new MountedFs(new FakeProjectFs(), { id: projectKey('p1'), life: 1, mounts, title: 'Docker' }) };
+    return { kind: 'ready', fs: new MountedFs(new FakeProjectFs(), { life: 1, paths: new PathMap(projectKey('p1'), mounts), title: 'Docker' }) };
 }
 
 describe('a path in the files of a project, where its launches run', () => {

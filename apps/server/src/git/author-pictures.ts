@@ -1,4 +1,5 @@
 import type { GitAuthorsResult } from '@ruimte/contracts';
+import { gitCacheKey } from './executor.ts';
 import { ghOutput, runGh, type GhRunner } from './github.ts';
 
 // Authors change rarely; a log that reloads on every status should not ask GitHub each time.
@@ -47,14 +48,16 @@ export class AuthorPictures {
     }
 
     authorsOf(cwd: string): Promise<Author[]> {
-        const kept = this.known.get(cwd);
+        // GitHub answers with the sign-in of where git runs, so what one place could not read says nothing about another.
+        const key = gitCacheKey(cwd);
+        const kept = this.known.get(key);
 
         if (kept !== undefined && this.now() - kept.at < KEPT_MS) {
             return kept.authors;
         }
 
         const authors = readAuthors(this.run, cwd).catch(() => []);
-        this.known.set(cwd, { at: this.now(), authors });
+        this.known.set(key, { at: this.now(), authors });
 
         return authors;
     }

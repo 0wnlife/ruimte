@@ -1,20 +1,18 @@
 import { basename, isAbsolute } from 'node:path';
 import type { ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
+import { machineCwdOf } from '../disk/inside-path.ts';
 import { errorText } from '../error-text.ts';
 import type { AgentsInside } from './agents-inside.ts';
 import {
     bootArgs,
     exportScript,
     hostFile,
-    hostPath,
     INSIDE_TEMP,
     insideArg,
     insideCommand,
-    insidePath,
     integrationArgs,
     stdinLine,
     type BootRun,
-    type Mount,
     type ShellIntegration,
     type StartVariables
 } from './boot.ts';
@@ -30,7 +28,7 @@ export interface InsideTerminal extends InsideProcess {
     readonly args: string[];
     // What that program runs with: the machine's own variables, never those of the process inside, which could send it elsewhere.
     readonly env: Record<string, string>;
-    // The folder here a path inside stands for (`hostPath` in boot.ts); null for one no mount shows.
+    // How a path inside goes by here (`PathMap`); null for one this machine cannot spell.
     hostPath(path: string): string | null;
     // The file here a path inside names, its links followed; null for one that is not there or leads out of the mounts.
     hostFile(path: string): string | null;
@@ -96,7 +94,7 @@ export class InsideStarts {
         const integration = run.kind === 'shell' && run.integration !== undefined ? await this.integrationIn(placement, run.integration) : null;
         const [shell, ...args] = insideCommand(
             placement.tty,
-            bootArgs({ file }, process.pidFile, cwd, insideRun(run, placement.mounts), integration),
+            bootArgs({ file }, process.pidFile, cwd, insideRun(run, placement), integration),
             placement.joinsArguments
         );
 
@@ -105,9 +103,8 @@ export class InsideStarts {
             shell: shell!,
             args,
             env: { ...this.runner.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' },
-            // It reports its cwd as its mount inside, which the session maps back here through the mounts.
-            hostPath: (path) => hostPath(path, placement.mounts),
-            hostFile: (path) => hostFile(path, placement.mounts),
+            hostPath: (path) => placement.paths.fromInside(path),
+            hostFile: (path) => hostFile(path, placement.paths.mounts),
             discard: () => {
                 void process.ended();
             }
@@ -116,9 +113,9 @@ export class InsideStarts {
 
     /* A chat's CLI inside, on the exec prefix without a tty, with its variables on the first line of stdin. */
     chat({ placement, cwd }: InsideLookup, base: SpawnChatProcess, options: ChatSpawnOptions): ChatProcess {
-        const argv = options.command.map((arg) => insideArg(arg, placement.mounts));
+        const argv = options.command.map((arg) => insideArg(arg, (path) => placement.paths.toInside(path)));
         // The machine may start a CLI by its path here, which is not where the one inside is: that one goes by its name.
-        if (argv[0] !== undefined && isAbsolute(argv[0]) && insidePath(argv[0], placement.mounts) === null) {
+        if (argv[0] !== undefined && isAbsolute(argv[0]) && placement.paths.toInside(argv[0]) === null) {
             argv[0] = basename(argv[0]);
         }
 
@@ -141,6 +138,7 @@ export class InsideStarts {
         try {
             child = base({
                 ...options,
+                cwd: machineCwdOf(options.cwd),
                 command: insideCommand(placement.pipe, bootArgs('stdin', process.pidFile, cwd, { kind: 'argv', argv }), placement.joinsArguments),
                 env: this.runner.env,
                 onExit: (code, signal) => {
@@ -230,6 +228,6 @@ export class InsideStarts {
     }
 }
 
-function insideRun(run: BootRun, mounts: readonly Mount[]): BootRun {
-    return run.kind === 'argv' ? { kind: 'argv', argv: run.argv.map((arg) => insideArg(arg, mounts)) } : run;
+function insideRun(run: BootRun, { paths }: Placement): BootRun {
+    return run.kind === 'argv' ? { kind: 'argv', argv: run.argv.map((arg) => insideArg(arg, (path) => paths.toInside(path))) } : run;
 }

@@ -1,6 +1,7 @@
 import { lstat, readdir, rm, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, resolve } from 'node:path';
 import type { GitActionPhase, GitCloneResult } from '@ruimte/contracts';
+import { gitOnMachine } from './executor.ts';
 import { GitError, streamCommand } from './run.ts';
 
 /*
@@ -61,7 +62,11 @@ export async function cloneRepository(options: CloneOptions): Promise<GitCloneRe
     if (before === 'taken') {
         throw new GitError('clone-refused', `${path} is already there and not empty`);
     }
-    const env = process.env.GIT_SSH_COMMAND === undefined && process.env.GIT_SSH === undefined ? { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' } : undefined;
+    // Inside an environment the machine's own variables say nothing, and no terminal is there to type a passphrase into either.
+    const env =
+        !gitOnMachine() || (process.env.GIT_SSH_COMMAND === undefined && process.env.GIT_SSH === undefined)
+            ? { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' }
+            : undefined;
     onProgress('fetch', '');
     const result = await (options.run ?? streamCommand)('git', ['clone', '--progress', '--', url, basename(path)], parent, {
         onLine: (line) => onProgress('fetch', line),

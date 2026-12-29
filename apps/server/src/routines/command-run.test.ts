@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test';
+import { realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { provideInsideFolders } from '../disk/machine-start.ts';
 import { FakeProjectFs } from '../testing/fake-project-fs.ts';
-import { runCommandAt, shellCall } from './command-run.ts';
+import { runCommand, runCommandAt, shellCall } from './command-run.ts';
 
 const COMMAND = 'git commit -m "nightly run"';
 
@@ -46,4 +49,15 @@ test('a command whose environment is not ready fails with the reason and runs no
         code: 'environment-not-ready',
         message: 'Docker is not ready'
     });
+});
+
+test('no command starts in a folder a process inside an environment can write, and the run says why', async () => {
+    const folder = realpathSync(tmpdir());
+    const forget = provideInsideFolders({ folders: () => [folder], worktreeFolders: () => [] });
+
+    try {
+        await expect(runCommand(folder, COMMAND, 100)).rejects.toMatchObject({ code: 'runs-inside', message: expect.stringContaining(folder) });
+    } finally {
+        forget();
+    }
 });

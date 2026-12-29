@@ -7,8 +7,7 @@ import {
     type HostChange,
     type HostCheck,
     type HostCheckState,
-    type HostThread,
-    type HostUnreachableReason
+    type HostThread
 } from '@ruimte/contracts';
 import clsx from 'clsx';
 import i18next from 'i18next';
@@ -30,6 +29,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { openInSystemBrowser } from '@/desktop/bridge';
 import { offerFailedCheck, offerThreads, threadPlace } from '@/git/pull-request-to-chat';
+import type { UnreachableHost } from '@/git/use-branch-changes';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useEndpointLabel } from '@/state/endpoints';
 import { useProject } from '@/state/project';
@@ -312,18 +312,22 @@ function CheckRow({ change, cwd, check, close }: PullRequestProps & { check: Hos
 }
 
 /* Why no pull request shows, once for the panel. Whoever has no CLI of the host never asked for any, so that says nothing. */
-export function PullRequestsUnreachable({ reason, onRetry }: { reason: HostUnreachableReason | null; onRetry: () => void }) {
+export function PullRequestsUnreachable({ host, onRetry }: { host: UnreachableHost | null; onRetry: () => void }) {
     const { t } = useTranslation('panels');
     const machine = useEndpointLabel(useEndpointId()) ?? t('devices.thisMachine');
 
-    if (reason === null || reason === 'gh-missing') {
+    if (host === null || host.reason === 'gh-missing') {
         return null;
     }
 
     return (
         <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1.5 text-xs text-text-muted">
             <span className="min-w-0 grow">
-                {reason === 'gh-unauthenticated' ? t('git.pullRequest.signIn', { machine }) : t('git.pullRequest.unreachable')}
+                {host.reason !== 'gh-unauthenticated'
+                    ? t('git.pullRequest.unreachable')
+                    : host.inside
+                      ? t('git.pullRequest.signInInside')
+                      : t('git.pullRequest.signIn', { machine })}
             </span>
             <Button size="xs" className="shrink-0" onClick={onRetry}>
                 {t('common:action.retry')}

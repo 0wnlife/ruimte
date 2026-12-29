@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { INSIDE_PATH_FOLDER, insideOnlyPath, type InsideOnlyPath } from '@ruimte/contracts';
 import type { PlaceKey } from './place-key.ts';
@@ -21,4 +22,12 @@ export function insideOnlyFrom(place: PlaceKey, names: readonly string[]): strin
 /* The path inside a path stands for, `..` taken out first so it cannot lead to another one; null for a path of the machine. */
 export function readInsideOnly(path: string): InsideOnlyPath | null {
     return insideOnlyPath(resolve(path));
+}
+
+/*
+ * The folder of this machine a program that leads into an environment starts in, for a process whose own folder is `cwd`.
+ * That program only carries the process, so where the machine has no such folder any that is there will do.
+ */
+export function machineCwdOf(cwd: string): string {
+    return readInsideOnly(cwd) === null ? cwd : homedir();
 }

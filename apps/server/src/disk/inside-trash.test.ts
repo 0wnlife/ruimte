@@ -21,7 +21,7 @@ class LinkedFs extends FakeProjectFs {
 let fs: LinkedFs;
 
 async function namesInTrash(): Promise<string[]> {
-    return (await fs.list(TRASH, { depth: 2 })).entries.filter(({ kind }) => kind === 'file').map(({ name }) => name);
+    return (await fs.list(TRASH, { depth: 2 })).entries.filter(({ kind, name }) => kind === 'file' && name !== '.gitignore').map(({ name }) => name);
 }
 
 beforeEach(() => {
@@ -46,6 +46,12 @@ describe('the trash of a root inside an environment', () => {
         await moveToInsideTrash(fs, ROOT, `${ROOT}/b.txt`, NOW);
 
         expect((await namesInTrash()).sort()).toEqual(['a.txt', 'b.txt', 'mine.txt']);
+    });
+
+    test('stays out of the git of a root that is a checkout', async () => {
+        await moveToInsideTrash(fs, ROOT, `${ROOT}/a.txt`, NOW);
+
+        expect(new TextDecoder().decode(await fs.read(`${TRASH}/.gitignore`))).toBe('*\n');
     });
 
     test('moves nothing through a link', async () => {

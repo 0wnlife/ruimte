@@ -219,7 +219,9 @@ describe('a folder that exists only inside', () => {
                 [projectKey('other') as string, await read('other')]
             ])
         );
-        expect(environments.work.worktreeRootsOf('app')).toEqual([{ repository: app, root: insideOnlyFrom(projectKey('app'), ['workspace.worktrees']) }]);
+        expect(environments.work.worktreeRootsOf(projectKey('app'))).toEqual([
+            { repository: app, root: insideOnlyFrom(projectKey('app'), ['workspace.worktrees']) }
+        ]);
 
         const lookup = await environments.work.at(onlyInside('app'));
 
@@ -246,6 +248,26 @@ describe('a folder that exists only inside', () => {
         expect(placeIn('app', onlyInside('other'))).toMatchObject({ kind: 'blocked', reason: `${ONLY} is inside the environment of another project.` });
         expect(placeIn('other', onlyInside('app')).kind).toBe('blocked');
         expect(environments.placeNow({ owner: { kind: 'none' }, cwd: onlyInside('app') }).kind).toBe('blocked');
+    });
+
+    test('is reached wherever a person made a worktree there, but not when that would open the sign-in or everything', async () => {
+        const account = join(root, 'account');
+
+        await mkdir(account);
+        environments.useAgents({ clis: () => [], installLine: () => null, accountFolders: () => [{ kind: 'claude', folder: account }] });
+        await environments.bind('app', ENVIRONMENT);
+        await environments.work.of('app');
+
+        const key = projectKey('app');
+        const at = (...names: string[]): string => insideOnlyFrom(key, names);
+        const elsewhere = at('trees-of-mine', 'a', 'fix');
+
+        await environments.work.listedWorktrees(key, app, [elsewhere, at('workspace.worktrees', 'side'), at(), join(app, 'nested')]);
+        await environments.work.listedWorktrees(key, app, [elsewhere]);
+
+        expect(guests.at(-1)!.fs.allowed).toEqual([['/trees-of-mine/a/fix']]);
+        expect(environments.work.worktreeFoldersOf('app')).toEqual([at('workspace.worktrees'), elsewhere]);
+        expect(environments.work.worktreeFoldersOf('other')).toEqual([]);
     });
 
     test('lies in the root of the repository a project is a part of, too', async () => {
