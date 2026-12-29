@@ -50845,6 +50845,9 @@
           "kind",
           "state"
         ]
+      },
+      "accountsCopied": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -50973,6 +50976,9 @@
           "kind",
           "state"
         ]
+      },
+      "accountsCopied": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -51104,6 +51110,9 @@
           "kind",
           "state"
         ]
+      },
+      "accountsCopied": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -51308,6 +51317,9 @@
           "kind",
           "state"
         ]
+      },
+      "accountsCopied": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -51427,6 +51439,9 @@
           "kind",
           "state"
         ]
+      },
+      "accountsCopied": {
+        "type": "boolean"
       }
     },
     "required": [
@@ -113414,6 +113429,9 @@
           "kind",
           "state"
         ]
+      },
+      "accountsCopied": {
+        "type": "boolean"
       }
     },
     "required": [

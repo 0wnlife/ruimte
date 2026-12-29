@@ -1656,6 +1656,7 @@
             "confirm": "Remove",
             "failed": "The environment could not be removed."
         },
+        "conversations": "Agents may also lose the conversations they keep inside.",
         "clis": "Agent CLIs inside",
         "installed": "Installed",
         "install": "Install",

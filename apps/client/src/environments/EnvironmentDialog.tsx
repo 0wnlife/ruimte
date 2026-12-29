@@ -1,4 +1,4 @@
-import { Button, ChoiceCards, PromptDialog, type Choice } from '@adecore/ui';
+import { Button, ChoiceCards, FormError, PromptDialog, type Choice } from '@adecore/ui';
 import type { EnvironmentInfo, EnvironmentStatus } from '@ruimte/contracts';
 import { Container, Monitor } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -51,6 +51,7 @@ function useEnvironmentList(open: boolean, endpointId: string | null, projectId:
 function EnvironmentClis({ owner, status }: { owner: EnvironmentOwner; status: EnvironmentStatus }) {
     const { t } = useTranslation('shell');
     const installing = status.install?.state === 'installing' ? status.install.kind : null;
+    const failed = status.install?.state === 'failed' ? status.install : null;
     const canInstall = machineInstallsClis(owner.endpointId);
 
     const { environment } = status;
@@ -82,6 +83,12 @@ function EnvironmentClis({ owner, status }: { owner: EnvironmentOwner; status: E
                     </li>
                 ))}
             </ul>
+            {failed !== null && (
+                <FormError className="mt-2 break-words">
+                    {t('environment.installFailed', { cli: status.clis.find((cli) => cli.kind === failed.kind)?.title ?? failed.kind })}
+                    {failed.detail !== undefined && `: ${failed.detail}`}
+                </FormError>
+            )}
         </section>
     );
 }

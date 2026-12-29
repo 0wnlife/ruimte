@@ -56,13 +56,18 @@ export class AgentsInside {
         return executable === undefined ? null : (this.clis().find((cli) => cli.executable === executable) ?? null);
     }
 
+    /* The line that installs a CLI inside; null when Ruimte knows none. */
+    installLineOf(cli: AgentCli): string | null {
+        return this.agents?.installLine(cli.kind) ?? null;
+    }
+
     /* Why a CLI cannot start inside, or null when it can (or is none Ruimte knows, which the environment answers for itself). */
     lacking(placement: Placement, cli: AgentCli | null): string | null {
         if (cli === null || placement.clis.has(cli.executable)) {
             return null;
         }
 
-        return cli.install === null
+        return this.installLineOf(cli) === null
             ? `${cli.title} is not installed in ${placement.title}. Install it there to use it in this project.`
             : `${cli.title} is not installed in ${placement.title}. Install it from Run, Environment.`;
     }

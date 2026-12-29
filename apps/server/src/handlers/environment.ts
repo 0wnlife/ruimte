@@ -78,11 +78,7 @@ export function environmentArea({ environments, shared, folderOf, holdersOf }: E
                 ({ projectId, environment, kind }) => {
                     assertSame(boundOf(projectId), environment);
 
-                    try {
-                        return environments.install(projectId, kind);
-                    } catch (e) {
-                        throw e instanceof CodedError ? e : new CodedError('environment-not-ready', errorText(e));
-                    }
+                    return environments.install(projectId, kind);
                 },
                 { owner: true }
             );
