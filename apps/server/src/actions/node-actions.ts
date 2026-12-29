@@ -19,7 +19,6 @@ import {
     joinGroupUnder,
     lineEndOf,
     nodeChats,
-    rectBeside,
     spellsOutMembers,
     storedPathOf,
     withMemberIds,
@@ -350,6 +349,7 @@ async function createNodes(call: ServerActionCall, viewId: string, specs: readon
         }
         const callerEnd = lineEndOf(canvas.nodes, actor.id);
         const caller = canvas.nodes.find((node) => node.id === callerEnd) ?? null;
+        const around = host.mainCanvases.framesAround(place.projectId, canvas.id);
         let current = content;
         const made: Made[] = [];
         const owned: string[] = [];
@@ -367,14 +367,14 @@ async function createNodes(call: ServerActionCall, viewId: string, specs: readon
                 }
                 const rect =
                     sideAnchor !== undefined && spec.side != null
-                        ? sideSpot(canvas, sideAnchor, size, spec.side, { walk: spec.beside == null })
+                        ? sideSpot(canvas, sideAnchor, size, spec.side, { walk: spec.beside == null, around })
                         : corner !== null
                           ? { ...corner, ...size }
                           : anchor
-                            ? rectBeside(anchor, size, 'right')
+                            ? placeFree(around, size, anchor)
                             : spec.at != null
                               ? { x: Math.round(spec.at.x - size.w / 2), y: Math.round(spec.at.y - size.h / 2), ...size }
-                              : placeFree(canvas.nodes, size, caller);
+                              : placeFree([...canvas.nodes, ...around], size, caller);
                 return {
                     rect,
                     // Only a node the call placed itself makes its group grow; one that found its own spot lands as a drop does.

@@ -1,3 +1,4 @@
+import { mainCanvasFrames } from '../canvas/main-canvas-frames.ts';
 import { agentMessages } from '../wiring/agent-messages.ts';
 import { defineAgentFeature } from './feature.ts';
 
@@ -25,6 +26,7 @@ export const coreFeature = defineAgentFeature({
             steerMessages: () => identity.steerMessages
         }),
         talk: agents.talk,
+        mainCanvases: mainCanvasFrames({ mainCanvases: projects.mainCanvases, index: store.index }),
         snoozes: work.snoozes
     })
 });

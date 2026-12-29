@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { rm } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { ChatStore } from '@adecore/agents/chat';
 import { ManualClock } from '@adecore/agents/testing';
 import { MAX_OPENED_PER_CALLER } from '@ruimte/actions';
-import type { ProjectCanvasView, RuntimeMode } from '@ruimte/contracts';
+import { canvasFrame, emptyCanvasView, isCanvasView, PLACEMENT_GAP, type ProjectCanvasView, type RuntimeMode } from '@ruimte/contracts';
 import { MAX_AGENT_DEPTH } from '../agent-calls/depth.ts';
 import { sayAndSettle, writeTranscript } from '../chat/lead-chat-test-helpers.ts';
+import { ensureScratchProject } from '../chat/scratch-project.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
 import { canvasContent, chatNode } from '../testing/canvas-content.ts';
 import { bootTestDaemon, invokeTool, releasedProject, turnsOf, type TestDaemon } from '../testing/test-daemon.ts';
@@ -32,10 +34,10 @@ describe('fork', () => {
     });
 
     /* A chat with one finished turn, and the transcript Claude Code would have written for it. */
-    const chatWithTurn = async (chatId: string, runtimeMode: RuntimeMode): Promise<void> => {
-        await daemon.chats.create({ chatId, provider: 'claude', cwd: folder, runtimeMode });
+    const chatWithTurn = async (chatId: string, runtimeMode: RuntimeMode, cwd = folder): Promise<void> => {
+        await daemon.chats.create({ chatId, provider: 'claude', cwd, runtimeMode });
         await sayAndSettle(daemon, chatId, 'alpha');
-        await writeTranscript(daemon, folder, turnsOf(daemon, chatId), { chatId });
+        await writeTranscript(daemon, cwd, turnsOf(daemon, chatId), { chatId });
     };
 
     /* The lead a person opened, in a narrower mode than the child it opened earlier runs in. */
@@ -112,6 +114,38 @@ describe('fork', () => {
             `refused\ttoo-deep\tYou sit at depth ${MAX_AGENT_DEPTH} and agent_start would open agents at depth ${MAX_AGENT_DEPTH + 1}; agent_start opens up to depth ${MAX_AGENT_DEPTH}`
         );
         expect(((await store.read(projectId)).views[0] as ProjectCanvasView).nodes).toHaveLength(3);
+    });
+
+    test('a fork on a main canvas itself stands past the canvas beside the original', async () => {
+        const chats = await ensureScratchProject(store, async () => false);
+        const nodes = [chatNode('chat-boss', 'Boss', -700), chatNode('chat-aide', 'Aide', 0)];
+        await store.mutate(chats.projectId, (content) => ({
+            content: { ...content, views: [...content.views, { ...emptyCanvasView('ground', 'Main canvas'), nodes, mainCanvas: 'm' }] },
+            result: null
+        }));
+        await store.mutate(projectId, (content) => ({ content: { ...content, views: [...content.views, emptyCanvasView('empty', 'Empty')] }, result: null }));
+        // As the machine kept it: `makeGround` asks git where Chats lies, which no unit test does.
+        const members = [
+            { projectId, viewId: 'main', x: 700, y: 0 },
+            { projectId, viewId: 'empty', x: 0, y: 2000 }
+        ];
+        const ground = { projectId: chats.projectId, viewId: 'ground' };
+        await daemon.stop();
+        await writeFile(join(home, 'main-canvases.json'), JSON.stringify({ mainCanvases: [{ id: 'm', rev: 1, members, ground }] }));
+        daemon = await bootTestDaemon({ home, store, clock: new ManualClock() });
+        await daemon.lineage.put({ projectId: chats.projectId, nodeId: 'chat-aide', openedBy: 'chat-boss', depth: 1, agent: true, ceiling: 'supervised' });
+        await chatWithTurn('chat-boss', 'supervised', store.scratchFolder);
+        await chatWithTurn('chat-aide', 'supervised', store.scratchFolder);
+
+        const [, forkId, viewId] = (await invokeTool(daemon, 'chat-boss', 'agent_fork', { id: 'chat-aide' }))[0]!.split('\t');
+        const views = (await store.read(chats.projectId)).views.filter(isCanvasView);
+        const wide = canvasFrame((await store.read(projectId)).views.filter(isCanvasView).find(({ id }) => id === 'main')!);
+
+        expect(viewId).toBe('ground');
+        expect(views.find(({ id }) => id === 'ground')!.nodes.find(({ id }) => id === forkId)).toMatchObject({
+            x: 700 + wide.x + wide.w + PLACEMENT_GAP,
+            y: 0
+        });
     });
 
     test('the fork counts against the agents one caller may have open', async () => {

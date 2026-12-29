@@ -10,7 +10,6 @@ import {
     isCanvasView,
     isDesignView,
     joinGroupUnder,
-    rectBeside,
     withMemberIds,
     withView,
     type AgentKind,
@@ -624,8 +623,11 @@ const startAgentNow: StartHandler = async (input, call) => {
             const kindName = chat ? ('chat' as const) : ('terminal' as const);
             const size = host.machine.nodeSize(kindName);
             const self = canvas?.nodes.find((node) => node.id === caller.caller) ?? null;
-            const inGroup = group && canvas ? placeInGroup(group, groupMembers(group, canvas.nodes), size) : null;
-            const rect = inGroup?.rect ?? (anchor ? rectBeside(anchor, size, 'right') : canvas ? placeFree(canvas.nodes, size, self) : { x: 0, y: 0, ...size });
+            const around = canvas ? host.mainCanvases.framesAround(place.projectId, canvas.id) : [];
+            const inGroup = group && canvas ? placeInGroup(group, [...groupMembers(group, canvas.nodes), ...around], size) : null;
+            const rect =
+                inGroup?.rect ??
+                (anchor ? placeFree(around, size, anchor) : canvas ? placeFree([...canvas.nodes, ...around], size, self) : { x: 0, y: 0, ...size });
 
             if (dryRun) {
                 return {
@@ -951,7 +953,8 @@ async function startTeam(...[input, call]: Parameters<TeamHandler>): Promise<Awa
             const read = canvas ? nodesNamed(content, canvas, readIds, { cannot: 'no line can run from it into the agents this opens' }) : [];
             const layout = placeTeam(roles.map((role) => host.machine.nodeSize(kindOf(host.starts, role))));
             const self = canvas?.nodes.find((node) => node.id === caller.caller) ?? null;
-            const origin = canvas ? placeFree(canvas.nodes, layout.frame, self) : { x: 0, y: 0, ...layout.frame };
+            const around = canvas ? host.mainCanvases.framesAround(place.projectId, canvas.id) : [];
+            const origin = canvas ? placeFree([...canvas.nodes, ...around], layout.frame, self) : { x: 0, y: 0, ...layout.frame };
 
             if (dryRun) {
                 // The role rather than a placeholder every row would share: the plan is what to read before anything is made.

@@ -6,6 +6,7 @@ import {
     gridPoint,
     spreadRects,
     withHeldIds,
+    type NodeRect,
     type ProjectCanvasView,
     type ProjectContent,
     type ProjectNode
@@ -58,7 +59,13 @@ function checkRow(row: LayoutRow): void {
 }
 
 /* One row applied to the canvas as the rows before it left it. */
-function placed(content: ProjectContent, canvas: ProjectCanvasView, row: LayoutRow, caller: string): { canvas: ProjectCanvasView; settling: Settling } {
+function placed(
+    content: ProjectContent,
+    canvas: ProjectCanvasView,
+    row: LayoutRow,
+    caller: string,
+    around: readonly NodeRect[]
+): { canvas: ProjectCanvasView; settling: Settling } {
     // `nodesNamed` refuses an id the canvas does not hold, so the one it was given is there.
     const node = nodesNamed(content, canvas, [row.nodeId], { cannot: 'there is nothing there to place' })[0]!;
 
@@ -85,7 +92,7 @@ function placed(content: ProjectContent, canvas: ProjectCanvasView, row: LayoutR
         throw new ToolRefusal('bad-arguments', `${anchor.id} moves with this node, so the node cannot stand beside it; name another node with beside`);
     }
 
-    const spot = sideSpot(resizedCanvas, anchor, sized, row.side ?? 'right', { gap: row.gap, walk: row.beside == null, leaving });
+    const spot = sideSpot(resizedCanvas, anchor, sized, row.side ?? 'right', { gap: row.gap, walk: row.beside == null, around, leaving });
 
     return { canvas: movedTo(resizedCanvas, sized.id, spot.x, spot.y), settling: { id: sized.id, beside: anchor.id, moved: true } };
 }
@@ -117,11 +124,12 @@ export const layoutActions: ActionHandlers<ServerActionContext> = {
 
         return host.projects.mutate(place.projectId, (content) => {
             const before = canvasNamed(content, viewId, place);
+            const around = host.mainCanvases.framesAround(place.projectId, before.id);
             let canvas = before;
             const settlings: Settling[] = [];
 
             for (const row of rows) {
-                const step = forRow(row.nodeId, () => placed(content, canvas, row, actor.id));
+                const step = forRow(row.nodeId, () => placed(content, canvas, row, actor.id, around));
 
                 canvas = step.canvas;
                 settlings.push(step.settling);
@@ -215,7 +223,8 @@ export const layoutActions: ActionHandlers<ServerActionContext> = {
                     w: Math.max(...rects.map((rect) => rect.x + rect.w)) - left,
                     h: Math.max(...rects.map((rect) => rect.y + rect.h)) - top
                 };
-                const spot = sideSpot(before, anchor, block, side ?? 'right', { gap, walk: beside == null, leaving: carried });
+                const around = host.mainCanvases.framesAround(place.projectId, before.id);
+                const spot = sideSpot(before, anchor, block, side ?? 'right', { gap, walk: beside == null, around, leaving: carried });
 
                 rects = rects.map((rect) => ({ ...rect, x: rect.x + spot.x - left, y: rect.y + spot.y - top }));
                 anchorId = anchor.id;

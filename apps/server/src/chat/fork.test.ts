@@ -399,6 +399,7 @@ describe('forkChat', () => {
             mutate: canvas.mutate,
             depthOf: () => 0,
             nodeSize: (kind) => NODE_SIZE[kind],
+            framesAround: () => [],
             recordFork: async () => undefined,
             forkClaude: async (input) => {
                 asked.claude.push(input.at);
@@ -874,6 +875,7 @@ describe('forking a Codex chat', () => {
             starts: { installedAgents: async () => ['claude', 'codex'], provider: (kind) => forkProviders.get(kind) },
             untrusted: { node: () => false },
             machine: { nodeSize: (kind) => NODE_SIZE[kind] },
+            mainCanvases: { framesAround: () => [] },
             projects: {
                 locate: () => ({ projectId: 'p1', folder: home, standing: 'node', canvasId: 'main' }),
                 read: canvas.read,

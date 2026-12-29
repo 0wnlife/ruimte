@@ -15,7 +15,7 @@ describe('sideSpot', () => {
     ])('walks %s past a node with a fractional edge onto a whole pixel', (side, near, corner) => {
         const anchor = note('anchor', 0, 0, 100, 100);
         const canvas: ProjectCanvasView = { id: 'main', kind: 'canvas', name: 'Main', nodes: [anchor, near], edges: [], texts: [], layouts: [] };
-        const spot = sideSpot(canvas, anchor, { w: 800.5, h: 600.5 }, side, { walk: true });
+        const spot = sideSpot(canvas, anchor, { w: 800.5, h: 600.5 }, side, { walk: true, around: [] });
 
         expect(rectsWithin(spot, near, PLACEMENT_GAP)).toBe(false);
         expect(side === 'right' || side === 'left' ? spot.x : spot.y).toBe(corner);

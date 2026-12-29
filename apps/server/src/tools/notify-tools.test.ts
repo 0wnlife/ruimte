@@ -314,11 +314,14 @@ describe('two canvases of one main canvas', () => {
             expect((await fx.invoke('notify', { id: 'term-itself', text: 'hi' }, 'term', fx.reaching())).status).toBe(200);
         });
 
-        test('a chat of the project that keeps them does not find them by itself', async () => {
+        test('a chat of the project that keeps them reaches one only after a # or with the switch', async () => {
             TOKENS['kept-beside'] = 'chat-kept';
 
             try {
                 expect((await fx.invoke('notify', { id: 'chat-itself', text: 'hi' }, 'kept-beside')).lines[0]).toStartWith('refused\tunknown-node\t');
+                expect((await fx.invoke('notify', { id: 'term-itself', text: 'hi' }, 'kept-beside', fx.reaching())).status).toBe(200);
+                fx.hashed['chat-kept'] = ['chat-itself'];
+                expect((await fx.invoke('notify', { id: 'chat-itself', text: 'hi' }, 'kept-beside')).status).toBe(200);
             } finally {
                 delete TOKENS['kept-beside'];
             }

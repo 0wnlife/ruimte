@@ -32,6 +32,7 @@ import { MessageSenders, placesIn } from '../agent-calls/message-senders.ts';
 import { projectReach } from '../agent-calls/reach.ts';
 import { StartClaims } from '../agent-calls/start-claims.ts';
 import { ArtifactError } from '../artifacts/artifact-names.ts';
+import { mainCanvasFrames } from '../canvas/main-canvas-frames.ts';
 import { ensureScratchProject } from '../chat/scratch-project.ts';
 import { ManualTimers } from '../computer/computer-test-helpers.ts';
 import { DatabaseAccessStore } from '../database/agent-access.ts';
@@ -630,7 +631,8 @@ const PARTS: readonly HostSource<CanvasFixture>[] = [
                 projects: () => ({ store: fixture.store, mainCanvases: { list: () => fixture.mainCanvases } }),
                 referencedIds: (id) => fixture.hashed[id] ?? [],
                 senders: fixture.messageSenders
-            })
+            }),
+            mainCanvases: mainCanvasFrames({ mainCanvases: { list: () => fixture.mainCanvases }, index: fixture.store.index })
         })
     },
     { name: 'view', host: (fixture) => ({ diagrams: fixture.diagrams, drawings: fixture.drawings, viewImages: fixture.store }) },

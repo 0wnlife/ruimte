@@ -33,7 +33,7 @@ import {
     type Worktree
 } from '@ruimte/contracts';
 import { withDesignChat } from '../agent-calls/design-chats.ts';
-import type { AgentHost, MachineHost, ProjectHost } from '../agent-calls/host.ts';
+import type { AgentHost, MachineHost, MainCanvasHost, ProjectHost } from '../agent-calls/host.ts';
 import { branchSlug } from '../agent-calls/worktree.ts';
 import { agentNode, grownGroup } from '../canvas/agent-nodes.ts';
 import { MAX_CANVAS_NODES } from '../canvas/nodes.ts';
@@ -97,6 +97,7 @@ export interface ChatForkDeps {
     mutate: ProjectHost['mutate'];
     depthOf(nodeId: string): number;
     nodeSize: MachineHost['nodeSize'];
+    framesAround: MainCanvasHost['framesAround'];
     /* With a ceiling the fork is a child the agent `openedBy` opened; without one a sibling a person made beside the original `openedBy`. */
     recordFork(record: { projectId: string; nodeId: string; openedBy: string; depth: number; ceiling?: RuntimeMode }): Promise<void>;
     /* Keeps the fork of a hidden agent hidden as well, belonging to the agent that forked it. */
@@ -741,8 +742,9 @@ async function landFork(
     const anchor = place.canvasId === null ? null : (canvas.nodes.find((node) => node.id === payload.chatId) ?? null);
     const size = deps.nodeSize('chat');
     const group = fork.takesOver && anchor !== null ? (containersOf(canvas.nodes).get(anchor.id) ?? null) : null;
-    const inGroup = group === null ? null : placeInGroup(group, groupMembers(group, canvas.nodes), size);
-    const rect = inGroup?.rect ?? placeFree(canvas.nodes, size, anchor);
+    const around = deps.framesAround(place.projectId, canvas.id);
+    const inGroup = group === null ? null : placeInGroup(group, [...groupMembers(group, canvas.nodes), ...around], size);
+    const rect = inGroup?.rect ?? placeFree([...canvas.nodes, ...around], size, anchor);
     const node = agentNode({ id: forkId, chat: true, kind: provider, kindName: nameOf(deps, provider), title, rect, cwd: nodeCwd, account });
     const edges: ProjectEdge[] = [];
     if (anchor) {
@@ -855,6 +857,7 @@ export function chatForkDeps(wiring: {
         untrusted: Pick<AgentHost['untrusted'], 'node'>;
         projects: Pick<ProjectHost, 'locate' | 'read' | 'mutate'>;
         machine: Pick<MachineHost, 'nodeSize'>;
+        mainCanvases: MainCanvasHost;
     };
     titleFor(id: string): string | null;
     lineage: Pick<AgentLineageStore, 'depthOf' | 'put'>;
@@ -875,6 +878,7 @@ export function chatForkDeps(wiring: {
         mutate: (projectId, apply) => wiring.host.projects.mutate(projectId, apply),
         depthOf: (nodeId) => wiring.lineage.depthOf(nodeId),
         nodeSize: (kind) => wiring.host.machine.nodeSize(kind),
+        framesAround: (projectId, canvasId) => wiring.host.mainCanvases.framesAround(projectId, canvasId),
         recordFork: (record) => wiring.lineage.put(record.ceiling === undefined ? { ...record, agent: true, relation: 'fork' } : { ...record, agent: true }),
         ...(hiddenAgents ? { hideFork: (agent: HiddenAgent) => hiddenAgents.put(agent) } : {}),
         forkClaude: ({ source, at, newSessionId, cwd }) =>
