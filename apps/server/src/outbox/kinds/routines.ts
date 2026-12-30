@@ -9,7 +9,7 @@ const RoutineRunSchema = z.object({
 });
 
 /* Owed to a routine, which has no node for a target. */
-export const routineRunKind = defineOutboxKind(RoutineRunSchema, { outlivesTarget: true });
+export const routineRunKind = defineOutboxKind(RoutineRunSchema, { turn: 'none', outlivesTarget: true });
 
 const EndRunProcessSchema = z.object({
     kind: z.literal('end-run-process'),
@@ -18,4 +18,4 @@ const EndRunProcessSchema = z.object({
 });
 
 /* Owed to the chat of an agent run that ended: its CLI has no turn left to take, and no canvas shows the chat for a person to close. */
-export const endRunProcessKind = defineOutboxKind(EndRunProcessSchema, { outlivesTarget: true });
+export const endRunProcessKind = defineOutboxKind(EndRunProcessSchema, { turn: 'none', outlivesTarget: true });

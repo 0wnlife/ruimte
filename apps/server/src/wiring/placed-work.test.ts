@@ -245,7 +245,9 @@ describe('the chat of a routine that was approved inside', () => {
 
                 return chat.asked.push('wake');
             },
-            lapseResume: () => chat.asked.push('lapse')
+            lapseResume: () => chat.asked.push('lapse'),
+            addNote: () => undefined,
+            thread: { list: () => [] }
         };
         const get = daemon.chats.get.bind(daemon.chats);
         spyOn(daemon.chats, 'get').mockImplementation((id) => (id === chat.id ? (session as unknown as ReturnType<typeof get>) : get(id)));
@@ -302,7 +304,7 @@ describe('the chat of a routine that was approved inside', () => {
     });
 
     test.each([
-        ['interrupted', { kind: 'resume-run', payload: { turnId: 'turn-1', attempt: 1 } }, 'resume', []],
+        ['interrupted', { kind: 'resume-run', payload: { turnId: 'turn-1', attempt: 1 } }, 'resume', ['lapse']],
         ['limited', { kind: 'resume-limit', payload: { turnId: 'turn-1' } }, 'take up', ['lapse', 'end']]
     ] as const)('takes an %s run up only while the project is where the routine was approved', async (_name, work, takenUp, after) => {
         await daemon.link.enqueue(projectId, chat.id, work);
@@ -310,7 +312,7 @@ describe('the chat of a routine that was approved inside', () => {
         expect(chat.asked).toEqual([takenUp]);
 
         chat.asked = [];
-        chat.pid = after.length > 0 ? 42 : null;
+        chat.pid = takenUp === 'take up' ? 42 : null;
         environment.mockReturnValue(null);
         await daemon.link.enqueue(projectId, chat.id, work);
         while ((await latest()).state !== 'failed') {

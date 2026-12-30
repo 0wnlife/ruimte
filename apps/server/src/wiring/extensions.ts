@@ -25,7 +25,9 @@ export interface ExtensionsBundle {
     nodeText(extension: string, type: string, data: unknown): Promise<string | null>;
 }
 
-type ExtensionsLater = Later<Pick<DaemonBundles, 'agents' | 'providers' | 'projects' | 'databases' | 'artifacts' | 'language' | 'agentHost' | 'actions'>>;
+type ExtensionsLater = Later<
+    Pick<DaemonBundles, 'agents' | 'work' | 'providers' | 'projects' | 'databases' | 'artifacts' | 'language' | 'agentHost' | 'actions'>
+>;
 
 /*
  * The extension host with everything it asks of the machine, built before the machine is up: each
@@ -48,6 +50,12 @@ export function wireExtensions(home: string, later: ExtensionsLater): Extensions
         'agents.run': (options: { prompt: string; context?: string[]; provider?: string }) =>
             runExtensionPrompt(later.providers().providers, options, (folder) => later.agents().oneShot.cwdFor(folder)),
         'chats.send': async (chatId: string, text: string) => {
+            const refusal = await later.work().turns.refusal(chatId);
+
+            if (refusal !== null) {
+                throw new ExtensionRefusal('refused', refusal);
+            }
+
             await later.agents().chats.send(chatId, text);
         },
         'chats.list': async () => (await later.agents().chats.list()).map(extensionChatOf),

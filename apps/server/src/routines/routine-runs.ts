@@ -40,11 +40,11 @@ export class RoutineRunStore {
         return this.records.all();
     }
 
-    /* The run a chat belongs to now: the newest one that ran in it. */
-    ofChat(chatId: string): KeptRun | undefined {
+    /* The run a chat belongs to now: the newest one that ran in it, or that had begun by `until`. */
+    ofChat(chatId: string, until = Infinity): KeptRun | undefined {
         return this.records
             .all()
-            .filter((run) => run.chatId === chatId)
+            .filter((run) => run.chatId === chatId && run.at <= until)
             .sort((left, right) => right.at - left.at)[0];
     }
 

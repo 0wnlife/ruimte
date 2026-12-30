@@ -14,6 +14,7 @@ import {
     type AgentRoutine,
     type ArtifactProvenance,
     type ChatInfo,
+    type ChatItem,
     type ProjectAccounts,
     type Routine,
     type RoutineEntry,
@@ -104,6 +105,13 @@ interface RoutineDeps {
         runsIn(chatId: string): string | null | undefined;
         /* Ends the CLI of an idle chat and keeps its conversation; one at work keeps its CLI. */
         endProcess(chatId: string): Promise<void>;
+        /* Whether the live CLI of a chat is in a turn. */
+        inTurn(chatId: string): boolean;
+        /* The node that opened a chat, a routine's own opener included; null for one a person made. */
+        openerOf(chatId: string): string | null;
+        projectOf(chatId: string): string | null;
+        /* The thread of a chat, from disk when nobody has it open; empty for a node with none. */
+        items(chatId: string): Promise<ChatItem[]>;
     };
     /* The accounts the project prefers and turns off, as its private file has them. */
     accountsOf(projectId: string): ProjectAccounts | undefined;
@@ -172,8 +180,12 @@ function runIdFor(target: string, due: number): string {
         .slice(0, 16)}`;
 }
 
+/* What a look before an unattended turn found: it may open, it has to wait for the turn the chat is in, or it may never open here. */
+export type PlaceLook = { kind: 'open' } | { kind: 'busy' | 'refused'; reason: string };
+
 const LIVE: ReadonlySet<RoutineRunState> = new Set(['starting', 'running', 'needs-you', 'limit']);
 const ELSEWHERE = 'This project runs somewhere else than where this routine was approved, so its agent did not run';
+const STILL_ELSEWHERE = 'The agent of this routine is still at work somewhere else than where it was approved';
 const RESTARTED = 'The machine restarted during the run';
 
 /* The state of an agent run as its chat says it now; idle before the run's turn ended is still the start. */
@@ -532,37 +544,119 @@ export class Routines {
         await this.deps.outbox.enqueue(projectId, target, { kind: 'routine-run', payload }, now + wait);
     }
 
-    /*
-     * Right before a turn of a run opens, whoever opens it: throws unless its chat runs where the routine was approved. A CLI
-     * outlives a move of its project, so one left idle in another place ends first and the turn starts it anew. A chat whose
-     * last run is done is the person's to go on with, wherever the project runs.
-     */
-    async checkPlace(chatId: string): Promise<void> {
-        const run = this.deps.runs.ofChat(chatId);
-        if (run === undefined || run.state === 'done') {
-            return;
-        }
-        const approvedIn = run.environment ?? null;
-        const refuseElsewhere = (): void => {
-            if (this.knownEnvironment(run.projectId) !== approvedIn) {
-                throw new RoutineError('environment-not-ready', ELSEWHERE);
-            }
-        };
-        const strays = (): boolean => {
-            const runsIn = this.deps.agents.runsIn(chatId);
+    /* Whether a chat works for a routine: a run was in it, or in a chat up its line of openers. Any other chat runs where its project does. */
+    heldToPlace(chatId: string): boolean {
+        return this.runsOver(chatId).length > 0;
+    }
 
-            return runsIn !== undefined && runsIn !== approvedIn;
+    /*
+     * Right before a turn nobody sends opens in a chat: whether it runs where its routine was approved. The approval holds for
+     * the run's own chat and for every agent it opened. A CLI outlives a move of its project, so one left idle in another
+     * place ends first and the turn starts it anew; a chat still in a turn is `busy` until that ends.
+     */
+    async lookAtPlace(chatId: string): Promise<PlaceLook> {
+        const { agents } = this.deps;
+        const astray = (run: KeptRun): boolean => {
+            const runsIn = agents.projectOf(chatId) === run.projectId ? agents.runsIn(chatId) : undefined;
+
+            return runsIn !== undefined && runsIn !== (run.environment ?? null);
         };
-        refuseElsewhere();
-        if (!strays()) {
-            return;
+
+        // Most chats are where they were approved, and nothing has to be read to say so.
+        if (this.runsOver(chatId).every((run) => this.elsewhere(run) === null && !astray(run))) {
+            return { kind: 'open' };
         }
-        await this.deps.agents.endProcess(chatId);
-        if (strays()) {
-            throw new RoutineError('environment-not-ready', 'The agent of this routine is still at work somewhere else than where it was approved');
+        const run = await this.approvedBy(chatId);
+        if (run === null) {
+            return { kind: 'open' };
         }
+        const moved = this.elsewhere(run);
+        if (moved === null && !astray(run)) {
+            return { kind: 'open' };
+        }
+        if (agents.inTurn(chatId)) {
+            return { kind: 'busy', reason: moved ?? STILL_ELSEWHERE };
+        }
+        if (moved !== null) {
+            return { kind: 'refused', reason: moved };
+        }
+        await agents.endProcess(chatId);
         // The project may have moved while the CLI ended.
-        refuseElsewhere();
+        const reason = astray(run) ? STILL_ELSEWHERE : this.elsewhere(run);
+
+        return reason === null ? { kind: 'open' } : { kind: 'refused', reason };
+    }
+
+    /* The same look for a start, which fails on it. */
+    async checkPlace(chatId: string): Promise<void> {
+        const look = await this.lookAtPlace(chatId);
+        if (look.kind !== 'open') {
+            throw new RoutineError('environment-not-ready', look.reason);
+        }
+    }
+
+    /* A turn owed to a run's chat was refused, so the run ends on that. One noted as done is not when what it had out (`unfinished`) can no longer come back to it. */
+    async turnRefused(chatId: string, reason: string, unfinished: boolean): Promise<void> {
+        const run = this.deps.runs.ofChat(chatId);
+        if (run !== undefined && (LIVE.has(run.state) || (unfinished && run.state === 'done'))) {
+            await this.deps.runs.put({ ...run, state: 'failed', endedAt: this.deps.now(), error: reason });
+            this.deps.onChanged(run.projectId);
+        }
+    }
+
+    /* Why a run's agent may not go on where its project is now; null while that is where its routine was approved. */
+    private elsewhere(run: KeptRun): string | null {
+        const environment = this.deps.environmentOf(run.projectId);
+        if (environment instanceof UnknownEnvironment) {
+            return environment.reason;
+        }
+
+        return environment === (run.environment ?? null) ? null : ELSEWHERE;
+    }
+
+    /* A chat and the ones that opened it, nearest first. */
+    private lineOf(chatId: string): string[] {
+        const line: string[] = [];
+        let current: string | null = chatId;
+        while (current !== null && !line.includes(current)) {
+            line.push(current);
+            current = this.deps.agents.openerOf(current);
+        }
+
+        return line;
+    }
+
+    private runsOver(chatId: string): KeptRun[] {
+        const line = new Set(this.lineOf(chatId));
+
+        return this.deps.runs.all().filter((run) => run.chatId !== undefined && line.has(run.chatId));
+    }
+
+    /*
+     * The run whose approval a chat works under; null once a person went on with it. A run that ended leaves its chats to the
+     * person, so a turn of theirs after that end, in this chat or in one above it before that one opened this, makes the work
+     * theirs wherever the project runs. The first turn of a chat an agent opened is that agent's, also when no `origin` says so.
+     */
+    private async approvedBy(chatId: string): Promise<KeptRun | null> {
+        const { agents, runs } = this.deps;
+        let openedAt = Infinity;
+        let personAt = -Infinity;
+        for (const current of this.lineOf(chatId)) {
+            const turns = (await agents.items(current)).filter((item) => item.kind === 'turn');
+            const sent = agents.openerOf(current) === null ? turns : turns.slice(1);
+            for (const turn of sent) {
+                if (turn.origin !== 'agent' && turn.createdAt <= openedAt) {
+                    personAt = Math.max(personAt, turn.createdAt);
+                }
+            }
+            const run = runs.ofChat(current, openedAt);
+            if (run !== undefined) {
+                return run.endedAt !== undefined && personAt > run.endedAt ? null : run;
+            }
+            openedAt = turns[0]?.createdAt ?? openedAt;
+        }
+
+        return null;
     }
 
     /* Notes what an agent run's chat does now: a wait on a person, its end, a limit. An observer only notes, so ending the CLI of a run that ended is owed to the outbox. */

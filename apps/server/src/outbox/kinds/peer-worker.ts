@@ -8,4 +8,8 @@ const DeliverRemoteResultSchema = z.object({
 });
 
 /* Owed to the machine that gave the task, which no node here stands for. */
-export const deliverRemoteResultKind = defineOutboxKind(DeliverRemoteResultSchema, { outlivesTarget: true, owedTo: (payload) => payload.machineId });
+export const deliverRemoteResultKind = defineOutboxKind(DeliverRemoteResultSchema, {
+    turn: 'none',
+    outlivesTarget: true,
+    owedTo: (payload) => payload.machineId
+});

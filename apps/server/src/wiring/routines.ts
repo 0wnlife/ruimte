@@ -18,6 +18,7 @@ import type { AgentStores, AgentsBundle } from './agents.ts';
 import type { ArtifactsBundle } from './artifacts.ts';
 import type { LaunchesBundle } from './launches.ts';
 import type { ProjectsBundle } from './projects.ts';
+import { nodeOpener } from './unattended-turns.ts';
 
 /* The clients that asked with `routine.watch`, who hear a project's routines change. */
 class RoutineWatchers extends WatchedSinks<SessionEvent> {
@@ -231,7 +232,15 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
             exists: async (chatId) => placed(chatId) && (await openChat(chatId)) !== null,
             adapt: (chatId, routine, account) => adaptRunChat(chats, chatId, routine, account),
             runsIn: (chatId) => (chats.get(chatId)?.pid == null ? undefined : environments.environmentOfAgent(chatId)),
-            endProcess: (chatId) => endRunProcess(chats, chatId)
+            endProcess: (chatId) => endRunProcess(chats, chatId),
+            inTurn: (chatId) => {
+                const chat = chats.get(chatId);
+
+                return chat?.pid != null && chat.info.activeTurnId !== null;
+            },
+            openerOf: nodeOpener(stores.lineage, project.hiddenAgents),
+            projectOf: (chatId) => project.index.locate(chatId)?.projectId ?? null,
+            items: async (chatId) => chats.get(chatId)?.thread.list() ?? (await chats.readChat(chatId))?.items ?? []
         },
         accountsOf: (projectId) => project.index.accountsOf(projectId),
         commands: {

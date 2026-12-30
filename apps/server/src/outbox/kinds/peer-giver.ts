@@ -29,18 +29,20 @@ const TakeRemoteResultSchema = z.object({
 });
 
 /* Owed to a machine, not a node. The reconnect is what the others wait on; it counts the work owed to that machine. */
-export const connectPeerKind = defineOutboxKind(ConnectPeerSchema, { outlivesTarget: true });
+export const connectPeerKind = defineOutboxKind(ConnectPeerSchema, { turn: 'none', outlivesTarget: true });
 
 /* Waits for the link and a place there and never fails the task; an ended node drops it. */
 export const startRemoteAgentKind = defineOutboxKind(StartRemoteAgentSchema, {
+    turn: 'none',
     owedTo: (payload) => payload.machineId,
     parked: { text: (_entry, title, reason) => `Could not start the agent in ${title} on another machine: ${reason}` }
 });
 
 /* Owed because the node or the task is gone, so it outlives any node. */
-export const stopRemoteAgentKind = defineOutboxKind(StopRemoteAgentSchema, { outlivesTarget: true, owedTo: (payload) => payload.machineId });
+export const stopRemoteAgentKind = defineOutboxKind(StopRemoteAgentSchema, { turn: 'none', outlivesTarget: true, owedTo: (payload) => payload.machineId });
 
 export const takeRemoteResultKind = defineOutboxKind(TakeRemoteResultSchema, {
+    turn: 'none',
     owedTo: (payload) => payload.machineId,
     parked: {
         text: (_entry, title, reason) => `Could not get the result of ${title} from another machine: ${reason}`

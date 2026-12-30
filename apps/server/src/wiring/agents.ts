@@ -469,7 +469,12 @@ export async function wireAgents({
             // The other reader: what a chat has to show a person in its thread, which is never taken from the model.
             unshownMessages: (chatId) => unshownNotes(notices, chatId, MESSAGE_WORDS),
             holdForWorktree: (session) => later.launches().beforeStart.opening(session),
-            firstPrompt: (chatId) => prompts.take(chatId),
+            // Taken before the look, so a prompt that may not be sent here is not sent the next time the chat opens either.
+            firstPrompt: async (chatId) => {
+                const first = await prompts.take(chatId);
+
+                return first !== null && (await later.work().turns.mayOpen(chatId)) ? first : null;
+            },
             taskRows: (chatId) => tasks.ofParent(chatId),
             dropWakes: (chatId) => tasks.dropWake(chatId),
             endChildren: (chatId) => later.work().endChildren.stopNode(chatId, 'a person cleared this chat'),
