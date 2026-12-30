@@ -187,7 +187,7 @@ describe.skipIf(process.platform === 'win32')('a worktree that exists only insid
     });
 
     test('copies a file larger than one read out to the machine, and a folder without its links', async () => {
-        const copies = new InsideCopies({ temp });
+        const copies = new InsideCopies({ home: '/ruimte-home', temp });
         const file = await revealInside(place, join(folder, 'big.bin'), { copyOnly: true }, copies);
         expect(new Uint8Array(await readFile(file.copy!))).toEqual(big);
 

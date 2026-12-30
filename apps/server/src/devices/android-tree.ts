@@ -143,6 +143,22 @@ export function androidTree(xml: string, screen: { width: number; height: number
     };
 }
 
+/* Asks the window manager for its displays, one line that names each and one with its sizes. */
+export const DISPLAY_SIZE_SCRIPT = 'dumpsys window displays | grep -e mDisplayId= -e cur=';
+
+/* The size of the built-in display as it is turned now, which `input` counts in; `wm size` stays with the panel's natural orientation. */
+export function parseDisplaySize(output: string): { width: number; height: number } | null {
+    let display: string | null = null;
+    for (const line of output.split('\n')) {
+        display = /Display: mDisplayId=(\d+)/.exec(line)?.[1] ?? display;
+        const size = display === '0' ? /\bcur=(\d+)x(\d+)/.exec(line) : null;
+        if (size !== null) {
+            return { width: Number(size[1]), height: Number(size[2]) };
+        }
+    }
+    return null;
+}
+
 /* The size `wm size` reports, the override a person set before the panel's own. */
 export function parseWmSize(output: string): { width: number; height: number } | null {
     const sizes = [...output.matchAll(/(Physical|Override) size:\s*(\d+)x(\d+)/g)];

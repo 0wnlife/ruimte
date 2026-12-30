@@ -5,7 +5,7 @@ import { DrawingFontSchema, DrawingStrokeStyleSchema, DrawingStrokeWidthSchema }
 import { isRecord } from '@adecore/utils/record';
 import { z } from 'zod';
 import { AgentKindSchema } from './agent.ts';
-import { DeviceReferenceSchema } from './device.ts';
+import { DeviceIdentitySchema, StoredDeviceInsideSchema } from './device.ts';
 import { GitDiffScopeSchema } from './git.ts';
 import { NODE_ACCENT_NAMES } from './node-accents.ts';
 
@@ -134,7 +134,9 @@ export const ProjectNodeSchema = keepingUnknown(
         // Travels with the URL, including shared projects: another machine must not reinterpret its localhost.
         browserOwner: z.string().min(1).optional(),
         // Device only: a portable identity resolved to a local simulator when it is shown.
-        device: DeviceReferenceSchema.optional(),
+        device: DeviceIdentitySchema.optional(),
+        // Device only: the environment `device` lives in, read through `deviceOf`; absent for a device of the machine.
+        deviceInside: StoredDeviceInsideSchema.optional(),
         // Folded to its header, with the height it opens to again; any node but a group keeps its body as it
         // was, under the header.
         collapsed: z.boolean().optional(),
@@ -945,7 +947,8 @@ export type ProjectBrowserView = z.infer<typeof ProjectBrowserViewSchema>;
 
 export const ProjectDeviceViewSchema = ViewBaseSchema.extend({
     kind: z.literal('device'),
-    device: DeviceReferenceSchema,
+    device: DeviceIdentitySchema,
+    deviceInside: StoredDeviceInsideSchema.optional(),
     ...VIEW_ICON_IMAGE
 });
 export type ProjectDeviceView = z.infer<typeof ProjectDeviceViewSchema>;

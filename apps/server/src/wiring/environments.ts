@@ -77,7 +77,7 @@ export function wireEnvironments(
 
     environments.onDispose(provideInsidePlaces(inside));
 
-    const copies = new InsideCopies();
+    const copies = new InsideCopies({ home });
 
     environments.onDispose(copies.follow(environments.work));
 

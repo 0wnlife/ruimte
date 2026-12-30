@@ -40,6 +40,13 @@ describe('what each machine draws of a project', () => {
         const view = canvas([{ ...node('shell', 'terminal', B), cwd: '/work', resume: 'session', account: 'a', x: 40 } as CanvasNode]);
         expect(remoteMirrorsOf([view], nodesOf, SELF).get(B)!.nodes).toEqual([{ id: 'shell', kind: 'terminal', title: 'shell', cwd: '/work' }]);
     });
+
+    test('a device inside an environment goes there with where it lives, so it never turns into one of that machine', () => {
+        const device = { platform: 'android', kind: 'simulator', name: 'Pixel 9', runtime: 'API 36' } as const;
+        const deviceInside = { environment: 'dev', device };
+        const view = canvas([{ ...node('phone', 'device', B), device, deviceInside } as CanvasNode]);
+        expect(remoteMirrorsOf([view], nodesOf, SELF).get(B)!.nodes).toEqual([{ id: 'phone', kind: 'device', title: 'phone', device, deviceInside }]);
+    });
 });
 
 /* A window with one project, a machine to talk to and the stores a change comes from. */

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { androidTree, parseWmSize } from './android-tree.ts';
+import { androidTree, parseDisplaySize, parseWmSize } from './android-tree.ts';
 import { flattenTree } from './device-tree.ts';
 
 /* What `uiautomator dump /dev/tty` writes for the top of the Settings app, cut down, with the line it ends in. */
@@ -59,5 +59,20 @@ describe('parseWmSize', () => {
         expect(parseWmSize('Physical size: 1080x2400\n')).toEqual({ width: 1080, height: 2400 });
         expect(parseWmSize('Physical size: 1440x3120\nOverride size: 1080x2340\n')).toEqual({ width: 1080, height: 2340 });
         expect(parseWmSize('')).toBeNull();
+    });
+});
+
+describe('parseDisplaySize', () => {
+    test('reads the size of the built-in display as it is turned, never that of another display', () => {
+        const output = [
+            '  Display: mDisplayId=2 (organized)',
+            '    init=1920x1080 320dpi mMinSizeOfResizeableTaskDp=220 cur=1920x1080 app=1920x1080',
+            '  Display: mDisplayId=0 (organized)',
+            '    init=1080x2400 420dpi mMinSizeOfResizeableTaskDp=220 cur=2400x1080 app=2337x1080 rng=1080x1017-2337x2274'
+        ].join('\n');
+
+        expect(parseDisplaySize(output)).toEqual({ width: 2400, height: 1080 });
+        expect(parseDisplaySize('  Display: mDisplayId=2\n    cur=1920x1080\n')).toBeNull();
+        expect(parseDisplaySize('')).toBeNull();
     });
 });

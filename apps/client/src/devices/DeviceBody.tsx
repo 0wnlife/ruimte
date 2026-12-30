@@ -45,6 +45,7 @@ import { dropAction } from '@/devices/device-files';
 import { DevicePowerPill } from '@/devices/DevicePowerPill';
 import { DeviceStream } from '@/devices/DeviceStream';
 import { ANDROID_BUTTONS } from '@/devices/operated';
+import { personTools, takesPersonInput } from '@/devices/person-input';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useProject } from '@/state/project';
 import { toastFailure } from '@/state/toasts';
@@ -80,9 +81,9 @@ export function DeviceControls({ device }: { device: DeviceInfo }) {
     }
     return (
         <ButtonGroup>
-            {device.capabilities.input && <DeviceButtons device={device} />}
+            {takesPersonInput(device) && <DeviceButtons device={device} />}
             {deviceTools(device).includes('fold') && <DeviceFoldMenu device={device} />}
-            {deviceTools(device).length > 0 && <DeviceToolsFlyout device={device} />}
+            {personTools(device).length > 0 && <DeviceToolsFlyout device={device} />}
             <DeviceMoreMenu device={device} />
         </ButtonGroup>
     );

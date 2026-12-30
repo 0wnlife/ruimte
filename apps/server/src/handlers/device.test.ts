@@ -1,8 +1,8 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, jest, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ServerFrame } from '@ruimte/contracts';
+import { ANSWER_TIMEOUT_MS, type ServerFrame } from '@ruimte/contracts';
 import { DeviceControl } from '../devices/control.ts';
 import { SIMULATOR, pngOf } from '../devices/device-test-helpers.ts';
 import { DeviceWatch } from '../devices/device-watch.ts';
@@ -30,6 +30,25 @@ function setup(devices: DeviceManager, allowed: () => boolean) {
 }
 
 describe('device handlers', () => {
+    test('a device that takes too long is answered with why, before the client gives up', async () => {
+        jest.useFakeTimers();
+        try {
+            const devices = { survey: () => new Promise<never>(() => undefined) } as unknown as DeviceManager;
+            const { dispatcher, frames, client } = setup(devices, () => true);
+            const asked = dispatcher.handle(client, request('device.list'));
+
+            await Promise.resolve();
+            jest.advanceTimersByTime(ANSWER_TIMEOUT_MS);
+            await asked;
+
+            expect(frames).toMatchObject([
+                { id: 'device.list', ok: false, error: { code: 'device-timeout', message: expect.stringContaining('longer than 50 seconds') } }
+            ]);
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
     test('the machine policy refuses discovery and driving a device that was already open, before touching it', async () => {
         const touched: string[] = [];
         const devices = {

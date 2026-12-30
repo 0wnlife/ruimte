@@ -96,6 +96,10 @@ export function useRemoteCheckouts(
     return { checkouts, retry };
 }
 
+/*
+ * The devices of the other machine itself. One inside an environment there belongs to projects of that machine, which a
+ * node here is not one of, so its node would never find it.
+ */
 export function useRemoteDevices(machineId: string, enabled: boolean): { devices: DeviceInfo[] | null; failed: boolean; retry(): void } {
     const [devices, setDevices] = useState<DeviceInfo[] | null>(null);
     const [failed, setFailed] = useState(false);
@@ -115,7 +119,7 @@ export function useRemoteDevices(machineId: string, enabled: boolean): { devices
             .then((endpointId) => transportFor(endpointId)?.request('device.list', {}))
             .then((answer) => {
                 if (current) {
-                    setDevices(answer?.devices ?? []);
+                    setDevices((answer?.devices ?? []).filter((device) => device.inside === undefined));
                     setFailed(answer === undefined);
                 }
             })

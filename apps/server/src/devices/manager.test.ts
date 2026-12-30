@@ -2,9 +2,18 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DeviceListResultSchema, type DeviceInfo, type DeviceInput, type LiveFrame, type LiveFrameHeader, type LiveStreamFrame } from '@ruimte/contracts';
+import {
+    DeviceListResultSchema,
+    type DeviceAction,
+    type DeviceInfo,
+    type DeviceInput,
+    type LiveFrame,
+    type LiveFrameHeader,
+    type LiveStreamFrame
+} from '@ruimte/contracts';
 import { MachineHome } from '../disk/machine-home.ts';
 import { DeviceError } from './device-error.ts';
+import { DeviceFiles, type KeepFiles } from './device-files.ts';
 import { DeviceManager, type DeviceBackend, type DeviceSource } from './manager.ts';
 
 const phone: DeviceInfo = {
@@ -344,8 +353,8 @@ describe('DeviceManager', () => {
         };
         const manager = new DeviceManager([backend, physical]);
 
-        expect(await manager.find({ platform: 'ios', kind: 'simulator', name: 'iPhone 18 Pro', runtime: 'iOS 27.0' })).toEqual(phone);
-        expect(await manager.find({ platform: 'ios', kind: 'simulator', name: 'iPhone 12', runtime: 'iOS 27.0' })).toBeNull();
+        expect(await manager.find({ platform: 'ios', kind: 'simulator', name: 'iPhone 18 Pro', runtime: 'iOS 27.0' }, null)).toEqual(phone);
+        expect(await manager.find({ platform: 'ios', kind: 'simulator', name: 'iPhone 12', runtime: 'iOS 27.0' }, null)).toBeNull();
         expect(physicalLists).toBe(0);
     });
 
@@ -415,6 +424,69 @@ describe('DeviceManager', () => {
         expect(written).toEqual(['mine']);
     });
 
+    describe('a path something else may stand at by the time the device reads it', () => {
+        const PHONE = { backendId: 'simctl', platform: 'ios', deviceId: 'phone-1' } as const;
+
+        function copying(act: (keep: KeepFiles) => Promise<unknown> = () => Promise.resolve({})) {
+            const actions: Record<string, unknown>[] = [];
+            const removed: string[] = [];
+            const backend = Object.assign(new FakeBackend(), {
+                action: async (_deviceId: string, action: DeviceAction, _session: unknown, keep: KeepFiles) => {
+                    actions.push({ ...action, removedBefore: [...removed] });
+                    await act(keep);
+                    return {};
+                }
+            });
+            let made = 0;
+            const rules = {
+                refuse: async () => undefined,
+                copy: async (path: string) => {
+                    if (!path.startsWith('/linked/')) {
+                        return null;
+                    }
+                    const copy = `/tmp/copy-${(made += 1)}`;
+                    return { path: copy, bytes: 1, remove: async () => void removed.push(copy) };
+                }
+            };
+            const manager = new DeviceManager(
+                [backend],
+                undefined,
+                new DeviceFiles(rules, { devicePrefix: 'ruimte-device-file-', hold: () => () => undefined })
+            );
+
+            return { manager, actions, removed };
+        }
+
+        test('is handed over as a copy, which goes once the device took it', async () => {
+            const { manager, actions, removed } = copying();
+
+            await manager.action({ ...PHONE, action: 'addMedia', paths: ['/linked/a.png', '/work/b.png'] });
+
+            expect(actions).toMatchObject([{ paths: ['/tmp/copy-1', '/work/b.png'], removedBefore: [] }]);
+            expect(removed).toEqual(['/tmp/copy-1']);
+        });
+
+        test('leaves no copy behind when the device refuses it', async () => {
+            const { manager, removed } = copying(() => Promise.reject(new Error('no space')));
+
+            await expect(manager.action({ ...PHONE, action: 'installApp', path: '/linked/a.app' })).rejects.toThrow('no space');
+            expect(removed).toEqual(['/tmp/copy-1']);
+        });
+
+        test('stays for as long as the device goes on reading it', async () => {
+            let letGo = (): void => undefined;
+            const { manager, removed } = copying(async (keep) => {
+                letGo = keep();
+            });
+
+            await manager.action({ ...PHONE, action: 'setCamera', appId: 'app', source: 'file', path: '/linked/a.png' });
+            expect(removed).toEqual([]);
+
+            letGo();
+            expect(removed).toEqual(['/tmp/copy-1']);
+        });
+    });
+
     test('refuses a path that is not absolute or that the machine does not hand out, before any backend sees it', async () => {
         const home = await mkdtemp(join(tmpdir(), 'ruimte-device-paths-'));
         const actions: unknown[] = [];
@@ -425,7 +497,14 @@ describe('DeviceManager', () => {
                 return Promise.resolve({});
             }
         });
-        const manager = new DeviceManager([backend], undefined, (path) => new MachineHome(home).refuse(path));
+        const manager = new DeviceManager(
+            [backend],
+            undefined,
+            new DeviceFiles(
+                { refuse: (path) => new MachineHome(home).refuse(path), copy: async () => null },
+                { devicePrefix: 'ruimte-device-file-', hold: () => () => undefined }
+            )
+        );
         const install = (path: string) => manager.action({ backendId: 'simctl', platform: 'ios', deviceId: 'phone-1', action: 'installApp', path });
 
         try {

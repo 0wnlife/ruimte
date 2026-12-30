@@ -8,8 +8,11 @@ import { ManualTimers } from '../computer/computer-test-helpers.ts';
 import { DeviceDriver } from '../devices/agent-driver.ts';
 import { CLAIM_IDLE_MS } from '../devices/device-claims.ts';
 import { nextTurn, OPEN_GATE, pngOf, ReadingBackend, RecordingBackend, SIMULATOR } from '../devices/device-test-helpers.ts';
+import { insideBackend } from '../devices/inside-backend.ts';
+import { pathInside } from '../devices/inside-place.ts';
+import { insideOf, insidePlaceOn, workOn } from '../devices/inside-test-helpers.ts';
 import { DEVICE_READY_WAIT_MS, DeviceManager } from '../devices/manager.ts';
-import { fakeInsideProject } from '../fs/inside-lookup-test-helpers.ts';
+import { fakeInsideProject, type FakeInsideProject } from '../fs/inside-lookup-test-helpers.ts';
 import { deviceToolkit } from './device-tools.ts';
 import { toolAnswer, toolCall } from './tool-test-helpers.ts';
 
@@ -603,5 +606,141 @@ describe('the tools of a device', () => {
         } finally {
             await rm(temp, { recursive: true, force: true });
         }
+    });
+});
+
+describe('the devices of an agent whose project runs inside an environment', () => {
+    const EMULATOR_INFO: DeviceInfo = { ...SIMULATOR, deviceId: 'Pixel_8', backendId: 'android', platform: 'android', name: 'Pixel 8', runtime: 'API 35' };
+    const WORKTREE = '/workspaces/app.worktrees/fix';
+    let folder: string;
+    let app: FakeInsideProject;
+    let insideOne: RecordingBackend;
+    let machine: RecordingBackend;
+    let refusal: string | null;
+
+    beforeEach(async () => {
+        folder = join(await realpath(home), 'app');
+        await mkdir(join(folder, 'build'), { recursive: true });
+        await writeFile(join(folder, 'build', 'app-debug.apk'), 'APK');
+        app = fakeInsideProject('p1', folder, { [`${WORKTREE}/build/fix.apk`]: 'FIX' });
+        refusal = null;
+        insideOne = new RecordingBackend(EMULATOR_INFO);
+        machine = new RecordingBackend({ ...EMULATOR_INFO, deviceId: 'Pixel_7', name: 'Pixel 7' });
+        host = inProject('p1');
+    });
+
+    afterEach(() => {
+        app.stop();
+    });
+
+    /* An agent of this project, on a machine whose one environment holds the devices of `p1`. */
+    function inProject(projectId: string): AgentHost {
+        const work = workOn(app.guest, 'p1', folder, '/workspaces/app');
+        const place = insidePlaceOn(app.guest, {
+            projects: () => ['p1'],
+            work: () => work,
+            toInside: (path) => pathInside([work], path, 'Dev box', async () => undefined)
+        });
+        const backends = insideOf('p1', [insideBackend(insideOne, place, { input: true, keeps: () => true })], () => refusal);
+        const manager = new DeviceManager([machine], undefined, undefined, backends);
+
+        return {
+            projects: {
+                locate: (id: string) =>
+                    id.startsWith('chat-') ? { projectId, folder: projectId === 'p1' ? folder : join(home, projectId), canvasId: 'main' } : null,
+                read: async () => content(),
+                machineOfNode: () => null
+            },
+            remote: { worksOnMachine: (asked: string) => asked !== 'p1' },
+            checkouts: { paths: async () => [] },
+            untrusted: { node: () => false, inFolder: () => false, fromPeer: () => false },
+            devices: driverWith([], { manager, tempFolders: [home] })
+        } as unknown as AgentHost;
+    }
+
+    async function insideId(): Promise<string> {
+        return (await run('device_list', {}))[0]!.split('\t')[1]!;
+    }
+
+    function handed(backend: RecordingBackend): string[] {
+        return backend.actions.flatMap((action) => (action.action === 'installApp' ? [action.path] : action.action === 'addMedia' ? action.paths : []));
+    }
+
+    test('lists the devices inside its environment first, marked with it, then the machine', async () => {
+        const lines = await run('device_list', {});
+        expect(lines).toHaveLength(2);
+        expect(lines[0]).toMatch(/^device\tinside-[0-9a-f]{12}:Pixel_8\tPixel 8\tandroid\tsimulator\tAPI 35\tbooted\tinside Dev box$/);
+        expect(lines[1]).toStartWith('device\tPixel_7\t');
+    });
+
+    test('an agent of another project never gets a device inside, also not by its id', async () => {
+        const id = await insideId();
+        host = inProject('p2');
+
+        expect((await run('device_list', {})).map((line) => line.split('\t')[1])).toEqual(['Pixel_7']);
+        expect((await run('device_app', { device: id, action: 'launch', app: 'com.example.app' }))[0]).toStartWith('refused\tunknown-device\t');
+        expect(insideOne.actions).toEqual([]);
+    });
+
+    test('a node that shows the device of the machine drives that one, also when its environment has one of the same name', async () => {
+        machine.info = EMULATOR_INFO;
+        const { platform, kind, name, runtime } = EMULATOR_INFO;
+        const device = { platform, kind, name, runtime };
+        nodes = [...nodes, { ...PHONE, id: 'here', device }, { ...PHONE, id: 'inside', device, deviceInside: { environment: 'dev', device } }];
+
+        await run('device_app', { device: 'here', action: 'launch', app: 'com.example.here' });
+        await run('device_app', { device: 'inside', action: 'launch', app: 'com.example.inside' });
+
+        expect(machine.actions.map((action) => 'appId' in action && action.appId)).toEqual(['com.example.here']);
+        expect(insideOne.actions.map((action) => 'appId' in action && action.appId)).toEqual(['com.example.inside']);
+    });
+
+    test('while its environment is not ready it gets the reason, never the devices of the machine as if they were all', async () => {
+        refusal = 'Dev box is not running';
+
+        for (const [tool, input] of [
+            ['device_list', {}],
+            ['device_app', { device: 'Pixel_7', action: 'launch', app: 'com.example.app' }]
+        ] as const) {
+            expect((await run(tool, input))[0]).toBe('refused\tdevice-environment-unavailable\tDev box is not running');
+        }
+        expect(machine.actions).toEqual([]);
+    });
+
+    test('a device inside reads a file of the project and of a worktree that exists only inside by its path there', async () => {
+        const id = await insideId();
+
+        expect((await run('device_install', { device: id, path: 'build/app-debug.apk' }))[0]).toStartWith('done\tinstall\t');
+        await run('device_install', { device: id, path: `${WORKTREE}/build/fix.apk` });
+
+        expect(handed(insideOne)).toEqual(['/workspaces/app/build/app-debug.apk', `${WORKTREE}/build/fix.apk`]);
+    });
+
+    test('a device of the machine reads a file of the project where it is, and a copy of one that exists only inside, gone after', async () => {
+        const read: string[] = [];
+        const act = machine.action.bind(machine);
+        machine.action = async (...call) => {
+            const [, action] = call;
+            read.push(action.action === 'installApp' ? await Bun.file(action.path).text() : '');
+            return await act(...call);
+        };
+
+        await run('device_install', { device: 'Pixel_7', path: 'build/app-debug.apk' });
+        await run('device_install', { device: 'Pixel_7', path: `${WORKTREE}/build/fix.apk` });
+        expect(read).toEqual(['APK', 'FIX']);
+
+        const [own, copy] = handed(machine);
+        expect(own).toBe(join(folder, 'build', 'app-debug.apk'));
+        expect(copy!.startsWith(tmpdir())).toBe(true);
+        expect(basename(copy!)).toBe('fix.apk');
+        expect(await Bun.file(copy!).exists()).toBe(false);
+    });
+
+    test('hands no file of the temporary folder of the machine, which is not the one its agent writes to', async () => {
+        await writeFile(join(home, 'other.apk'), 'APK');
+
+        expect((await run('device_install', { device: 'Pixel_7', path: join(home, 'other.apk') }))[0]).toStartWith('refused\tdevice-path-refused\t');
+        host = inProject('p2');
+        expect((await run('device_install', { device: 'Pixel_7', path: join(home, 'other.apk') }))[0]).toStartWith('done\tinstall\t');
     });
 });

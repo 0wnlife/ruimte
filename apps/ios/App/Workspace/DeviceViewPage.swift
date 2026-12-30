@@ -24,6 +24,50 @@ enum DeviceViewPhase: Equatable {
     case offline
 }
 
+/// Which device a view shows, named the way a person does, since the machine's id means nothing on another machine.
+struct DeviceReference: Equatable {
+    let platform: DevicePlatform
+    let kind: DeviceKind
+    let name: String
+    let runtime: String
+    /// The environment of its project the device lives in; nil for a device of the machine itself. Either can have a
+    /// device of one name, so neither stands in for the other.
+    let inside: String?
+
+    init(_ device: DeviceInfo) {
+        platform = device.platform
+        kind = device.kind
+        name = device.name
+        runtime = device.runtime
+        inside = device.inside?.environment
+    }
+
+    /// As `deviceOf` reads it: where a device lives counts only while it names the device beside it.
+    init(_ view: StoredDeviceView) {
+        let device = view.device
+        platform = device.platform
+        kind = device.kind
+        name = device.name
+        runtime = device.runtime
+        inside = view.deviceInside.flatMap { inside in
+            let named = inside.device
+            guard named.platform == device.platform, named.kind == device.kind, named.name == device.name,
+                named.runtime == device.runtime
+            else { return nil }
+            return inside.environment
+        }
+    }
+}
+
+extension DeviceInfo {
+    /// Whether a project has this device: every one of the machine, and those inside its own environment. Two projects
+    /// may each have an environment of one kind, so its name alone does not tell whose a device is.
+    func isReachable(from project: String?) -> Bool {
+        guard let inside else { return true }
+        return project.map(inside.projects.contains) ?? false
+    }
+}
+
 /// The pure part of a device view: which device a reference names, what goes on the wire and where a touch lands.
 enum DeviceView {
     /// Where a swipe from the bottom starts, as the desktop's stream reads it, so a swipe up from there goes home.
@@ -31,14 +75,9 @@ enum DeviceView {
     static let iosButtons = ["home", "swipeHome", "appSwitcher", "lock", "siri"]
     static let knownButtons: Set<String> = ["home", "back", "swipeHome", "appSwitcher", "lock", "siri"]
 
-    /// A reference names a device the way a person does, since the machine's id means nothing on another machine.
-    static func matches(_ device: DeviceInfo, _ reference: StoredDeviceViewDevice) -> Bool {
-        device.platform == reference.platform && device.kind == reference.kind && device.name == reference.name
-            && device.runtime == reference.runtime
-    }
-
-    static func resolve(_ reference: StoredDeviceViewDevice, in devices: [DeviceInfo]) -> DeviceInfo? {
-        devices.first { matches($0, reference) }
+    /// The device a reference of this project names; without a project only one of the machine itself.
+    static func resolve(_ reference: DeviceReference, in devices: [DeviceInfo], project: String?) -> DeviceInfo? {
+        devices.first { DeviceReference($0) == reference && $0.isReachable(from: project) }
     }
 
     static func target(_ device: DeviceInfo) -> [String: JSONValue] {
@@ -115,7 +154,9 @@ enum DeviceView {
 @MainActor @Observable
 final class DeviceViewModel {
     let client: any MachineRequesting
-    let reference: StoredDeviceViewDevice?
+    let reference: DeviceReference?
+    /// The project that shows the device, whose environment one inside has to be of.
+    let project: String?
     private(set) var phase: DeviceViewPhase
     private(set) var device: DeviceInfo?
     private(set) var frame: UIImage?
@@ -152,11 +193,12 @@ final class DeviceViewModel {
     @ObservationIgnored private var gestureFromBottom = false
 
     init(
-        client: any MachineRequesting, reference: StoredDeviceViewDevice?,
+        client: any MachineRequesting, reference: DeviceReference?, project: String? = nil,
         decode: @escaping DeviceFrameDecoder.Decode = DeviceFrameDecoder.image
     ) {
         self.client = client
         self.reference = reference
+        self.project = project
         self.decode = decode
         phase = reference == nil ? .noReference : .finding
     }
@@ -309,7 +351,7 @@ final class DeviceViewModel {
         guard let reference else { return }
         do {
             let result = try await client.request(.deviceList).decoded(as: DeviceListResult.self)
-            guard let found = DeviceView.resolve(reference, in: result.devices) else {
+            guard let found = DeviceView.resolve(reference, in: result.devices, project: project) else {
                 device = nil
                 frame = nil
                 detach()
@@ -392,8 +434,8 @@ struct DeviceViewPage: View {
     /// What the page that opened the device says under its title, which the device's state follows.
     private let subtitle: String?
 
-    init(client: any MachineRequesting, reference: StoredDeviceViewDevice?, subtitle: String? = nil) {
-        _model = State(initialValue: DeviceViewModel(client: client, reference: reference))
+    init(client: any MachineRequesting, reference: DeviceReference?, project: String, subtitle: String? = nil) {
+        _model = State(initialValue: DeviceViewModel(client: client, reference: reference, project: project))
         self.subtitle = subtitle
     }
 

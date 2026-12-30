@@ -16,7 +16,7 @@ import { createTreeLauncher, SimulatorTreeReader } from './simulator-tree.ts';
  */
 const launcher =
     process.platform === 'darwin' ? createTreeLauncher(physicalStreamHelperPath(false, process.execPath, resolve(import.meta.dir, '../../..'))) : null;
-const simulators = launcher === null ? null : new IosSimulatorBackend(undefined, null, undefined, (udid) => new SimulatorTreeReader(udid, launcher));
+const simulators = launcher === null ? null : new IosSimulatorBackend({ treeReader: (udid) => new SimulatorTreeReader(udid, launcher) });
 const booted = simulators === null ? undefined : (await simulators.list().catch(() => [])).find((device) => device.state === 'booted');
 
 const home = await mkdtemp(join(tmpdir(), 'ruimte-device-tree-'));

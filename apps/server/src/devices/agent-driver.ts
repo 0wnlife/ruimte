@@ -15,6 +15,7 @@ import type { NodeLifecycle } from '../node-lifecycle.ts';
 import { captureFile, writeShot } from '../shots.ts';
 import { realTimers, type Timers } from '../timers.ts';
 import { DeviceClaims, deviceKey } from './device-claims.ts';
+import type { DeviceFile, HandedFiles } from './device-files.ts';
 import { centerOf, findElements, flattenTree, type DeviceElement } from './device-tree.ts';
 import { DEVICE_READY_WAIT_MS, type DeviceManager } from './manager.ts';
 
@@ -110,19 +111,21 @@ export interface DeviceGate {
 
 type Manager = Pick<
     DeviceManager,
-    | 'list'
+    | 'listFor'
     | 'find'
     | 'boot'
     | 'ready'
     | 'hold'
     | 'release'
     | 'input'
+    | 'abandonPointer'
     | 'keys'
     | 'paste'
     | 'canType'
     | 'type'
     | 'screenshot'
     | 'action'
+    | 'hand'
     | 'canTree'
     | 'tree'
     | 'closeTree'
@@ -159,6 +162,11 @@ interface Reading {
     cancel: () => void;
 }
 
+/* Who an agent is among the viewers of a device's session. */
+function holderOf(caller: string): string {
+    return `agent:${caller}`;
+}
+
 /*
  * The door an agent operates a device through. It holds a session of its own for as long as the
  * agent keeps calling, so a tap lands whether or not a client shows the node, and it counts every
@@ -186,8 +194,14 @@ export class DeviceDriver {
         this.tempFolders = options.tempFolders ?? tempFolders();
     }
 
-    list(): Promise<DeviceInfo[]> {
-        return this.manager.list();
+    /* The devices the agents of this project reach. */
+    list(projectId: string): Promise<DeviceInfo[]> {
+        return this.manager.listFor(projectId);
+    }
+
+    /* What a device of this machine reads for the files an agent hands it. */
+    hand(files: readonly DeviceFile[]): Promise<HandedFiles> {
+        return this.manager.hand(files);
     }
 
     /* Claims the device for this agent, or refuses with `device-in-use` while another agent holds it. */
@@ -240,8 +254,8 @@ export class DeviceDriver {
         return [...chatFolders(this.home, caller), ...(inside ? [] : this.tempFolders)];
     }
 
-    find(reference: DeviceReference): Promise<DeviceInfo | null> {
-        return this.manager.find(reference);
+    find(reference: DeviceReference, projectId: string): Promise<DeviceInfo | null> {
+        return this.manager.find(reference, projectId);
     }
 
     /* Read only, for an agent that tests what an app does on a low battery; only a phone has one of its own. */
@@ -353,8 +367,7 @@ export class DeviceDriver {
                 await this.sleep(ms / steps);
                 const refusal = this.gate.recheck(device);
                 if (refusal !== null) {
-                    // The finger comes up where it got to, or it would stay on the glass under the person's hand.
-                    await send({ kind: 'pointer', phase: 'up', ...at });
+                    await this.manager.abandonPointer(device.backendId, device.deviceId, holderOf(caller), at);
                     throw new CodedError(refusal.code, refusal.message);
                 }
                 const share = step / steps;
@@ -374,7 +387,7 @@ export class DeviceDriver {
             throw new CodedError('device-input-unavailable', `Ruimte cannot type on ${device.name}`);
         }
         this.pass(caller, device, { kind: 'type' });
-        const holder = `agent:${caller}`;
+        const holder = holderOf(caller);
         let held = false;
         try {
             await this.manager.type(device.backendId, device.platform, device.deviceId, text, async () => {
@@ -440,7 +453,7 @@ export class DeviceDriver {
             ]);
         }
         this.pass(caller, device, { kind: 'clipboard' });
-        const holder = `agent:${caller}`;
+        const holder = holderOf(caller);
         await this.hold(device, holder);
         try {
             return await this.manager.clipboard(device.backendId, device.platform, device.deviceId, holder, text ?? undefined);
@@ -521,7 +534,7 @@ export class DeviceDriver {
             throw new CodedError('device-input-unavailable', `${device.name} takes no input from Ruimte on this machine`);
         }
         this.pass(caller, device, step);
-        const holder = `agent:${caller}`;
+        const holder = holderOf(caller);
         await this.hold(device, holder);
         try {
             await gesture((input) => this.manager.input(device.backendId, device.deviceId, holder, input));

@@ -7,6 +7,7 @@ export type DeviceDriveHost = Pick<
     | 'claim'
     | 'start'
     | 'pathFolders'
+    | 'hand'
     | 'screen'
     | 'abilities'
     | 'power'

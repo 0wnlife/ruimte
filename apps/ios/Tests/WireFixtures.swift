@@ -457,7 +457,13 @@ enum TaskWire {
 extension JSONValue {
     /// A device as `device.list` writes it. A fixture that does not decode is a broken test, not a case to cover.
     var deviceInfo: DeviceInfo { try! decoded(as: DeviceInfo.self) }
-    var deviceReference: StoredDeviceViewDevice { try! decoded(as: StoredDeviceViewDevice.self) }
+    /// The reference of a device view whose stored `device` this is.
+    var deviceReference: DeviceReference {
+        let view: JSONValue = .object([
+            "id": .string("device"), "kind": .string("device"), "name": .string("Device"), "device": self,
+        ])
+        return DeviceReference(try! view.decoded(as: StoredDeviceView.self))
+    }
 }
 
 /// `accounts.list` answers and `usage.*` readings as a machine writes them. A test names the fields it is about, and the

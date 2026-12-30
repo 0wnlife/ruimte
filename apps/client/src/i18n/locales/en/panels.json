@@ -4,6 +4,7 @@
         "back": "Back to devices",
         "finding": "Finding devices…",
         "group": {
+            "inside": "{{group}} in {{environment}}",
             "androidDevices": "Android devices",
             "androidEmulators": "Android emulators",
             "iosDevices": "iOS devices",

@@ -7,6 +7,7 @@ import { type DeviceManager } from '../devices/manager.ts';
 import type { Dispatcher } from '../dispatcher.ts';
 import { captureFile, keepCapture, writeCapture } from '../shots.ts';
 import { streamingGate } from '../streams/streaming-gate.ts';
+import { answeredInTime } from './in-time.ts';
 
 interface DeviceDeps {
     devices: DeviceManager;
@@ -24,7 +25,7 @@ export function deviceArea(deps: DeviceDeps): Area {
         sources: [devices, control, watch],
         holders: [devices],
         handlers: (dispatcher) => {
-            registerRequests(dispatcher, deps);
+            registerRequests(answeredInTime(dispatcher, late), deps);
             registerControlRequests(dispatcher, control);
             registerWatchRequests(dispatcher, watch);
         },
@@ -36,7 +37,11 @@ export function deviceArea(deps: DeviceDeps): Area {
     };
 }
 
-function registerRequests(dispatcher: Dispatcher, { devices, streamingAllowed, home }: DeviceDeps): void {
+function late(seconds: number): DeviceError {
+    return new DeviceError('device-timeout', `The device takes longer than ${seconds} seconds. What was asked of it goes on.`);
+}
+
+function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, { devices, streamingAllowed, home }: DeviceDeps): void {
     const requireStreaming = streamingGate(streamingAllowed);
 
     dispatcher.register('device.list', () => {

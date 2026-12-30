@@ -4,21 +4,25 @@ import SwiftUI
 
 enum DeviceViews {
     static func existing(in views: [StoredView], device: DeviceInfo) -> String? {
-        views.first { view in
-            guard case .device(let shown) = view else { return false }
-            return DeviceView.matches(device, shown.device)
-        }?.id
+        views.first { $0.deviceReference == DeviceReference(device) }?.id
     }
 
     /// A project file names the device the way a person does, since its id is the machine's own.
     static func view(for device: DeviceInfo, id: String = "device-\(UUID().uuidString)") -> JSONValue {
-        .object([
-            "id": .string(id), "kind": .string("device"), "name": .string(device.name),
-            "device": .object([
-                "platform": .string(device.platform.rawValue), "kind": .string(device.kind.rawValue),
-                "name": .string(device.name), "runtime": .string(device.runtime),
-            ]),
+        let named: JSONValue = .object([
+            "platform": .string(device.platform.rawValue), "kind": .string(device.kind.rawValue),
+            "name": .string(device.name), "runtime": .string(device.runtime),
         ])
+        return .object([
+            "id": .string(id), "kind": .string("device"), "name": .string(device.name), "device": named,
+        ])
+        .setting(
+            "deviceInside",
+            device.inside.map {
+                .object([
+                    "environment": .string($0.environment), "device": named,
+                ])
+            })
     }
 }
 
@@ -144,7 +148,7 @@ struct MachineDevicesPage: View {
         if device.booted && device.capabilities.stream {
             RunningDeviceCard(
                 client: session.rpc, device: device, busy: devices.changing[device.id] != nil,
-                opening: opening == device.id, projects: projects.listed,
+                opening: opening == device.id, projects: takers(of: device),
                 open: { project in Task { await open(device, in: project) } },
                 shutdown: { Task { await devices.shutdown(device) } })
         } else {
@@ -159,7 +163,8 @@ struct MachineDevicesPage: View {
         let previews = device.booted && device.capabilities.stream
         return PageRow(
             title: device.name,
-            subtitle: device.runtime.isEmpty ? device.stateText : "\(device.runtime) · \(device.stateText)"
+            subtitle: [device.runtime, device.inside?.title ?? "", device.stateText].filter { !$0.isEmpty }
+                .joined(separator: " · ")
         ) {
             PageGlyph(icon: device.glyph)
         } trailing: {
@@ -185,12 +190,17 @@ struct MachineDevicesPage: View {
         .contextMenu { menu(device) }
     }
 
+    /// The projects a device opens in: any for one of the machine, and only those of its environment for one inside.
+    private func takers(of device: DeviceInfo) -> [ProjectSummary] {
+        projects.listed.filter { device.isReachable(from: $0.projectId) }
+    }
+
     @ViewBuilder private func menu(_ device: DeviceInfo) -> some View {
         if device.booted && device.capabilities.stream {
             Button(String(localized: "Preview"), lucideIcon: "eye") { previewing = device.id }
         }
         Menu {
-            ForEach(projects.listed, id: \.projectId) { project in
+            ForEach(takers(of: device), id: \.projectId) { project in
                 Button(project.name) {
                     Task { await open(device, in: project) }
                 }
@@ -198,7 +208,7 @@ struct MachineDevicesPage: View {
         } label: {
             Label(String(localized: "Open as view"), lucideIcon: "square-plus")
         }
-        .disabled(projects.listed.isEmpty)
+        .disabled(takers(of: device).isEmpty)
         if device.state == .shutdown && device.capabilities.boot {
             Button(String(localized: "Start"), lucideIcon: "power") { Task { await devices.boot(device) } }
         }
@@ -216,7 +226,7 @@ struct MachineDevicesPage: View {
                 if let id = previewing, let device = devices.device(id) {
                     RunningDeviceCard(
                         client: session.rpc, device: device, busy: devices.changing[device.id] != nil,
-                        opening: opening == device.id, projects: projects.listed,
+                        opening: opening == device.id, projects: takers(of: device),
                         open: { project in
                             previewing = nil
                             Task { await open(device, in: project) }

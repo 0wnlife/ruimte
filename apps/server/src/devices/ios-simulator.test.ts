@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type { DeviceAction } from '@ruimte/contracts';
+import { NOTHING_KEPT } from './device-files.ts';
 import { FakeRecorder, pngOf } from './device-test-helpers.ts';
 import { DeviceHelperSource } from './helper-source.ts';
 import { IosSimulatorBackend, type SimctlRunner } from './ios-simulator.ts';
@@ -20,7 +21,7 @@ const listOutput = JSON.stringify({
 
 describe('IosSimulatorBackend', () => {
     test('reads available iOS devices and excludes other CoreSimulator platforms', async () => {
-        const backend = new IosSimulatorBackend(async () => ({ exitCode: 0, stdout: listOutput, stderr: '' }));
+        const backend = new IosSimulatorBackend({ run: async () => ({ exitCode: 0, stdout: listOutput, stderr: '' }) });
 
         expect(await backend.list()).toEqual([
             {
@@ -54,7 +55,7 @@ describe('IosSimulatorBackend', () => {
             const stdout = booted ? listOutput.replace('"state":"Shutdown"', '"state":"Booted"') : listOutput;
             return { exitCode: 0, stdout: arguments_[0] === 'list' ? stdout : '', stderr: '' };
         };
-        const backend = new IosSimulatorBackend(run);
+        const backend = new IosSimulatorBackend({ run });
 
         expect(await backend.boot('phone-1')).toMatchObject({ deviceId: 'phone-1', state: 'booted' });
         expect(calls).toEqual([
@@ -66,9 +67,11 @@ describe('IosSimulatorBackend', () => {
 
     test('is ready once simctl says its boot finished, which comes after it lists the simulator as booted', async () => {
         const calls: string[][] = [];
-        const backend = new IosSimulatorBackend(async (arguments_) => {
-            calls.push(arguments_);
-            return { exitCode: 0, stdout: arguments_[0] === 'list' ? listOutput.replace('"state":"Shutdown"', '"state":"Booted"') : '', stderr: '' };
+        const backend = new IosSimulatorBackend({
+            run: async (arguments_) => {
+                calls.push(arguments_);
+                return { exitCode: 0, stdout: arguments_[0] === 'list' ? listOutput.replace('"state":"Shutdown"', '"state":"Booted"') : '', stderr: '' };
+            }
         });
 
         expect(await backend.ready('phone-1')).toMatchObject({ deviceId: 'phone-1', state: 'booted' });
@@ -80,30 +83,34 @@ describe('IosSimulatorBackend', () => {
 
     test('turns a failed command into a stable device error', async () => {
         let call = 0;
-        const backend = new IosSimulatorBackend(async () => {
-            call += 1;
-            return call === 1
-                ? { exitCode: 0, stdout: listOutput.replace('"state":"Shutdown"', '"state":"Booted"'), stderr: '' }
-                : { exitCode: 1, stdout: '', stderr: 'No devices are booted.' };
+        const backend = new IosSimulatorBackend({
+            run: async () => {
+                call += 1;
+                return call === 1
+                    ? { exitCode: 0, stdout: listOutput.replace('"state":"Shutdown"', '"state":"Booted"'), stderr: '' }
+                    : { exitCode: 1, stdout: '', stderr: 'No devices are booted.' };
+            }
         });
 
         await expect(backend.shutdown('phone-1')).rejects.toMatchObject({ code: 'simctl-failed', message: 'No devices are booted.' });
     });
 
     test('reads display and accessibility settings', async () => {
-        const backend = new IosSimulatorBackend(async (arguments_) => {
-            const option = arguments_.at(-1);
-            const stdout =
-                option === 'appearance'
-                    ? 'dark\n'
-                    : option === 'content_size'
-                      ? 'accessibility-large\n'
-                      : option === 'increase_contrast'
-                        ? 'enabled\n'
-                        : option === 'status'
-                          ? '{"reduce-motion":"on","reduce-transparency":"off","show-borders":"on","voiceover":"off","liquid-glass":"tinted","color-filter":"grayscale"}\n'
-                          : '';
-            return { exitCode: 0, stdout, stderr: '' };
+        const backend = new IosSimulatorBackend({
+            run: async (arguments_) => {
+                const option = arguments_.at(-1);
+                const stdout =
+                    option === 'appearance'
+                        ? 'dark\n'
+                        : option === 'content_size'
+                          ? 'accessibility-large\n'
+                          : option === 'increase_contrast'
+                            ? 'enabled\n'
+                            : option === 'status'
+                              ? '{"reduce-motion":"on","reduce-transparency":"off","show-borders":"on","voiceover":"off","liquid-glass":"tinted","color-filter":"grayscale"}\n'
+                              : '';
+                return { exitCode: 0, stdout, stderr: '' };
+            }
         });
 
         expect(await backend.detail('phone-1')).toEqual({
@@ -122,9 +129,11 @@ describe('IosSimulatorBackend', () => {
 
     test('runs a typed action as its simctl command', async () => {
         const calls: string[][] = [];
-        const backend = new IosSimulatorBackend(async (arguments_) => {
-            calls.push(arguments_);
-            return { exitCode: 0, stdout: '', stderr: '' };
+        const backend = new IosSimulatorBackend({
+            run: async (arguments_) => {
+                calls.push(arguments_);
+                return { exitCode: 0, stdout: '', stderr: '' };
+            }
         });
 
         await backend.action('phone-1', {
@@ -141,10 +150,12 @@ describe('IosSimulatorBackend', () => {
 
     test('photographs the screen through simctl into a file of its own and hands back the png', async () => {
         const calls: string[][] = [];
-        const backend = new IosSimulatorBackend(async (arguments_) => {
-            calls.push(arguments_);
-            await writeFile(arguments_.at(-1)!, pngOf(1206, 2622));
-            return { exitCode: 0, stdout: '', stderr: '' };
+        const backend = new IosSimulatorBackend({
+            run: async (arguments_) => {
+                calls.push(arguments_);
+                await writeFile(arguments_.at(-1)!, pngOf(1206, 2622));
+                return { exitCode: 0, stdout: '', stderr: '' };
+            }
         });
 
         expect(await backend.screenshot('phone-1')).toEqual(pngOf(1206, 2622));
@@ -154,16 +165,15 @@ describe('IosSimulatorBackend', () => {
 
     test('pastes text through the pasteboard, a newline as Return, waiting after each paste', async () => {
         const events: string[] = [];
-        const backend = new IosSimulatorBackend(
-            async (arguments_, stdin) => {
+        const backend = new IosSimulatorBackend({
+            run: async (arguments_, stdin) => {
                 events.push(`${arguments_.join(' ')} <${stdin}>`);
                 return { exitCode: 0, stdout: '', stderr: '' };
             },
-            null,
-            async (ms) => {
+            sleep: async (ms) => {
                 events.push(`sleep ${ms}`);
             }
-        );
+        });
 
         await backend.type('phone-1', 'Grüße 🎉\r\nnext\tlast', async () => ({
             keys: async (usages) => {
@@ -189,11 +199,9 @@ describe('IosSimulatorBackend', () => {
     test('reads a tree through one reader per simulator, kept until it is closed', async () => {
         const made: string[] = [];
         let closed = 0;
-        const backend = new IosSimulatorBackend(
-            async () => ({ exitCode: 0, stdout: listOutput, stderr: '' }),
-            null,
-            undefined,
-            (udid) => {
+        const backend = new IosSimulatorBackend({
+            run: async () => ({ exitCode: 0, stdout: listOutput, stderr: '' }),
+            treeReader: (udid) => {
                 made.push(udid);
                 return {
                     read: async () => ({
@@ -218,7 +226,7 @@ describe('IosSimulatorBackend', () => {
                     }
                 } as unknown as SimulatorTreeReader;
             }
-        );
+        });
         expect((await backend.tree('phone-1')).screen).toEqual({ width: 800, height: 1600 });
         await backend.tree('phone-1');
         expect(made).toEqual(['phone-1']);
@@ -230,13 +238,13 @@ describe('IosSimulatorBackend', () => {
     });
 
     test('says a tree needs the device bridge where it is not installed', async () => {
-        const backend = new IosSimulatorBackend(async () => ({ exitCode: 0, stdout: listOutput, stderr: '' }));
+        const backend = new IosSimulatorBackend({ run: async () => ({ exitCode: 0, stdout: listOutput, stderr: '' }) });
         await expect(backend.tree('phone-1')).rejects.toMatchObject({ code: 'device-tree-unavailable' });
     });
 
     test('records with simctl and ends it with an interrupt, which is what makes simctl finish the file', async () => {
         const recorder = new FakeRecorder();
-        const backend = new IosSimulatorBackend(async () => ({ exitCode: 0, stdout: '', stderr: '' }), null, undefined, null, recorder.recordings());
+        const backend = new IosSimulatorBackend({ run: async () => ({ exitCode: 0, stdout: '', stderr: '' }), recordings: recorder.recordings() });
 
         await backend.startRecording('phone-1', '/captures/phone-1.mp4');
 
@@ -249,7 +257,7 @@ describe('IosSimulatorBackend', () => {
 
     test('ends a recording a person forgot after ten minutes and keeps its file', async () => {
         const recorder = new FakeRecorder();
-        const backend = new IosSimulatorBackend(async () => ({ exitCode: 0, stdout: '', stderr: '' }), null, undefined, null, recorder.recordings());
+        const backend = new IosSimulatorBackend({ run: async () => ({ exitCode: 0, stdout: '', stderr: '' }), recordings: recorder.recordings() });
         await backend.startRecording('phone-1', '/captures/phone-1.mp4');
 
         recorder.pass(10 * 60 * 1000);
@@ -263,9 +271,11 @@ describe('IosSimulatorBackend', () => {
 
     test('reads the clipboard with pbpaste and writes it through pbcopy on stdin', async () => {
         const calls: Array<[string[], string | undefined]> = [];
-        const backend = new IosSimulatorBackend(async (arguments_, stdin) => {
-            calls.push([arguments_, stdin]);
-            return { exitCode: 0, stdout: arguments_[0] === 'pbpaste' ? 'Grüße 🎉' : '', stderr: '' };
+        const backend = new IosSimulatorBackend({
+            run: async (arguments_, stdin) => {
+                calls.push([arguments_, stdin]);
+                return { exitCode: 0, stdout: arguments_[0] === 'pbpaste' ? 'Grüße 🎉' : '', stderr: '' };
+            }
         });
 
         expect(await backend.readClipboard('phone-1')).toBe('Grüße 🎉');
@@ -280,9 +290,11 @@ describe('IosSimulatorBackend', () => {
     test('erases a simulator only once it is shut down', async () => {
         const calls: string[][] = [];
         let state = 'Booted';
-        const backend = new IosSimulatorBackend(async (arguments_) => {
-            calls.push(arguments_);
-            return { exitCode: 0, stdout: arguments_[0] === 'list' ? listOutput.replace('"state":"Shutdown"', `"state":"${state}"`) : '', stderr: '' };
+        const backend = new IosSimulatorBackend({
+            run: async (arguments_) => {
+                calls.push(arguments_);
+                return { exitCode: 0, stdout: arguments_[0] === 'list' ? listOutput.replace('"state":"Shutdown"', `"state":"${state}"`) : '', stderr: '' };
+            }
         });
         const erase = { backendId: 'simctl', platform: 'ios', deviceId: 'phone-1', action: 'erase' } as const;
 
@@ -294,7 +306,9 @@ describe('IosSimulatorBackend', () => {
     });
 
     test('forgets the status bar, battery and enrollment it set on a simulator that is erased', async () => {
-        const backend = new IosSimulatorBackend(async (arguments_) => ({ exitCode: 0, stdout: arguments_[0] === 'list' ? listOutput : '', stderr: '' }));
+        const backend = new IosSimulatorBackend({
+            run: async (arguments_) => ({ exitCode: 0, stdout: arguments_[0] === 'list' ? listOutput : '', stderr: '' })
+        });
         const device = { backendId: 'simctl', platform: 'ios', deviceId: 'phone-1' } as const;
         await backend.action('phone-1', { ...device, action: 'setStatusBar', value: 'clean' });
         await backend.action('phone-1', { ...device, action: 'setBattery', level: 15, charging: false });
@@ -311,9 +325,11 @@ describe('IosSimulatorBackend', () => {
 
     test('runs the status bar, battery, biometric, shake and permission tools as their exact simctl commands', async () => {
         const calls: string[][] = [];
-        const backend = new IosSimulatorBackend(async (arguments_) => {
-            calls.push(arguments_);
-            return { exitCode: 0, stdout: '', stderr: '' };
+        const backend = new IosSimulatorBackend({
+            run: async (arguments_) => {
+                calls.push(arguments_);
+                return { exitCode: 0, stdout: '', stderr: '' };
+            }
         });
         const target = { backendId: 'simctl', platform: 'ios', deviceId: 'phone-1' } as const;
         const act = async (action: Record<string, unknown>) => {
@@ -384,7 +400,7 @@ describe('IosSimulatorBackend', () => {
     });
 
     test('warns of low memory through the helper of a simulator someone has open, and says to open it otherwise', async () => {
-        const backend = new IosSimulatorBackend(async () => ({ exitCode: 0, stdout: '', stderr: '' }));
+        const backend = new IosSimulatorBackend({ run: async () => ({ exitCode: 0, stdout: '', stderr: '' }) });
         const target = { backendId: 'simctl', platform: 'ios', deviceId: 'phone-1', action: 'memoryWarning' } as const;
         const called: unknown[] = [];
         const session = Object.assign(Object.create(DeviceHelperSource.prototype) as DeviceHelperSource, {
@@ -401,9 +417,11 @@ describe('IosSimulatorBackend', () => {
 
     test('installs an .app and adds pictures and videos with simctl, and says an .ipa is for an iPhone', async () => {
         const calls: string[][] = [];
-        const backend = new IosSimulatorBackend(async (arguments_) => {
-            calls.push(arguments_);
-            return { exitCode: 0, stdout: '', stderr: '' };
+        const backend = new IosSimulatorBackend({
+            run: async (arguments_) => {
+                calls.push(arguments_);
+                return { exitCode: 0, stdout: '', stderr: '' };
+            }
         });
         const target = { backendId: 'simctl', platform: 'ios', deviceId: 'phone-1' } as const;
 
@@ -441,16 +459,13 @@ describe('IosSimulatorBackend', () => {
                 ]
             }
         });
-        const backend = new IosSimulatorBackend(
-            async (arguments_) => ({ exitCode: 0, stdout: arguments_[0] === 'list' ? duoList : '', stderr: '' }),
-            () => {
+        const backend = new IosSimulatorBackend({
+            run: async (arguments_) => ({ exitCode: 0, stdout: arguments_[0] === 'list' ? duoList : '', stderr: '' }),
+            launch: () => {
                 throw new Error('not started in this test');
             },
-            undefined,
-            null,
-            undefined,
-            () => ({ start: () => undefined, stop: async () => undefined })
-        );
+            panelMonitor: () => ({ start: () => undefined, stop: async () => undefined })
+        });
         const [duo, phone] = await backend.list();
         expect(duo!.capabilities.tools).toContain('fold');
         expect(phone!.capabilities.tools).not.toContain('fold');
@@ -461,6 +476,24 @@ describe('IosSimulatorBackend', () => {
         const settings = await backend.action('duo-1', { backendId: 'simctl', platform: 'ios', deviceId: 'duo-1', action: 'setFold', value: 'tent' }, session);
 
         expect(settings).toMatchObject({ hinge: 80, panel: 'cover' });
+    });
+
+    test('without a settings helper, as inside an environment, hands no path of the machine to simctl', async () => {
+        const asked: string[][] = [];
+        const run: SimctlRunner = async (arguments_) => {
+            asked.push(arguments_);
+
+            return { exitCode: 0, stdout: '', stderr: '' };
+        };
+        const detail = async (helper: string | null): Promise<string[][]> => {
+            asked.length = 0;
+            await new IosSimulatorBackend({ run, settingsHelper: helper }).detail('phone-1');
+
+            return asked.filter(([command]) => command === 'spawn');
+        };
+
+        expect(await detail('/machine/simax')).toEqual([['spawn', 'phone-1', '/machine/simax', 'status']]);
+        expect(await detail(null)).toEqual([]);
     });
 
     test('announces the camera only with its helper, and hands the choice to it', async () => {
@@ -479,10 +512,10 @@ describe('IosSimulatorBackend', () => {
             chosen.push(arguments_);
         };
         const run: SimctlRunner = async () => ({ exitCode: 0, stdout: listOutput, stderr: '' });
-        const withCamera = new IosSimulatorBackend(run, null, undefined, null, undefined, undefined, camera);
+        const withCamera = new IosSimulatorBackend({ run, camera });
 
         expect((await withCamera.list())[0]?.capabilities.tools).toContain('camera');
-        expect((await new IosSimulatorBackend(run).list())[0]?.capabilities.tools).not.toContain('camera');
+        expect((await new IosSimulatorBackend({ run }).list())[0]?.capabilities.tools).not.toContain('camera');
         await withCamera.action('phone-1', {
             backendId: 'simctl',
             platform: 'ios',
@@ -492,6 +525,6 @@ describe('IosSimulatorBackend', () => {
             source: 'file',
             path: '/Users/bas/Code/app/qr.png'
         });
-        expect(chosen).toEqual([['phone-1', 'com.example.scan', 'file', '/Users/bas/Code/app/qr.png']]);
+        expect(chosen).toEqual([['phone-1', 'com.example.scan', 'file', '/Users/bas/Code/app/qr.png', NOTHING_KEPT]]);
     });
 });

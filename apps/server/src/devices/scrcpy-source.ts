@@ -12,6 +12,7 @@ import {
     encodeSetClipboard,
     isModifierUsage,
     metaStateOf,
+    newScid,
     SCRCPY_PROTOCOL_VERSION,
     ScrcpyDeviceMessageReader,
     ScrcpyVideoReader,
@@ -279,9 +280,7 @@ export class ScrcpySource implements DeviceSource {
 
     private async launch(): Promise<{ serverProcess: ScrcpyServerProcess; port: number; remote: string }> {
         const local = await this.serverPath();
-        const scid = Math.floor(Math.random() * 0x7fffffff)
-            .toString(16)
-            .padStart(8, '0');
+        const scid = newScid();
         // Every session pushes its own copy, since the server deletes the file it was started from.
         const remote = `/data/local/tmp/ruimte-scrcpy-${scid}.jar`;
         await this.adb(['push', local, remote]);

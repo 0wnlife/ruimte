@@ -443,6 +443,14 @@
         "android",
         "ios"
     ],
+    "event.project.changed #/properties/document/properties/views/items/oneOf/0/properties/nodes/items/properties/deviceInside/properties/device/properties/kind": [
+        "physical",
+        "simulator"
+    ],
+    "event.project.changed #/properties/document/properties/views/items/oneOf/0/properties/nodes/items/properties/deviceInside/properties/device/properties/platform": [
+        "android",
+        "ios"
+    ],
     "event.project.changed #/properties/document/properties/views/items/oneOf/0/properties/nodes/items/properties/kind/anyOf/0": [
         "artifact",
         "browser",
@@ -468,6 +476,8 @@
     "event.project.changed #/properties/document/properties/views/items/oneOf/3/properties/titleSource": ["auto", "user"],
     "event.project.changed #/properties/document/properties/views/items/oneOf/4/properties/device/properties/kind": ["physical", "simulator"],
     "event.project.changed #/properties/document/properties/views/items/oneOf/4/properties/device/properties/platform": ["android", "ios"],
+    "event.project.changed #/properties/document/properties/views/items/oneOf/4/properties/deviceInside/properties/device/properties/kind": ["physical", "simulator"],
+    "event.project.changed #/properties/document/properties/views/items/oneOf/4/properties/deviceInside/properties/device/properties/platform": ["android", "ios"],
     "event.project.changed #/properties/document/properties/views/items/oneOf/4/properties/titleSource": ["auto", "user"],
     "event.project.changed #/properties/document/properties/views/items/oneOf/5/properties/titleSource": ["auto", "user"],
     "event.project.changed #/properties/document/properties/views/items/oneOf/6/properties/titleSource": ["auto", "user"],
@@ -1714,6 +1724,14 @@
         "android",
         "ios"
     ],
+    "request.project.open.result #/properties/document/properties/views/items/oneOf/0/properties/nodes/items/properties/deviceInside/properties/device/properties/kind": [
+        "physical",
+        "simulator"
+    ],
+    "request.project.open.result #/properties/document/properties/views/items/oneOf/0/properties/nodes/items/properties/deviceInside/properties/device/properties/platform": [
+        "android",
+        "ios"
+    ],
     "request.project.open.result #/properties/document/properties/views/items/oneOf/0/properties/nodes/items/properties/kind/anyOf/0": [
         "artifact",
         "browser",
@@ -1739,6 +1757,8 @@
     "request.project.open.result #/properties/document/properties/views/items/oneOf/3/properties/titleSource": ["auto", "user"],
     "request.project.open.result #/properties/document/properties/views/items/oneOf/4/properties/device/properties/kind": ["physical", "simulator"],
     "request.project.open.result #/properties/document/properties/views/items/oneOf/4/properties/device/properties/platform": ["android", "ios"],
+    "request.project.open.result #/properties/document/properties/views/items/oneOf/4/properties/deviceInside/properties/device/properties/kind": ["physical", "simulator"],
+    "request.project.open.result #/properties/document/properties/views/items/oneOf/4/properties/deviceInside/properties/device/properties/platform": ["android", "ios"],
     "request.project.open.result #/properties/document/properties/views/items/oneOf/4/properties/titleSource": ["auto", "user"],
     "request.project.open.result #/properties/document/properties/views/items/oneOf/5/properties/titleSource": ["auto", "user"],
     "request.project.open.result #/properties/document/properties/views/items/oneOf/6/properties/titleSource": ["auto", "user"],

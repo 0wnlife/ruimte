@@ -1,5 +1,5 @@
 import { ButtonGroup, Icon, IconButton, ListRow, PanelEmpty, Menu, ContextMenu, ScrollArea } from '@adecore/ui';
-import { deviceMatches, deviceReferenceOf, type DeviceInfo, type DeviceReference } from '@ruimte/contracts';
+import { deviceMatches, deviceOf, deviceReferenceOf, type DeviceInfo, type DeviceReference } from '@ruimte/contracts';
 import clsx from 'clsx';
 import i18next from 'i18next';
 import {
@@ -27,6 +27,7 @@ import { canvasInReach } from '@/state/canvas-target';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useDocument } from '@/state/document';
 import { useEndpointLabel } from '@/state/endpoints';
+import { useProject } from '@/state/project';
 import { useServer } from '@/state/server';
 import { FoldChevron } from '@/surface/FoldChevron';
 import { PanelHeaderActions, PanelHeaderLeadingSlot, PanelHeaderSlot, PanelHeaderTitleHidden } from '@/surface/PanelHeaderSlot';
@@ -47,7 +48,13 @@ function displayRuntime(device: Pick<DeviceInfo, 'platform' | 'runtime'>): strin
     return device.platform === 'ios' ? device.runtime.replace(/^iOS\s+/i, '') : device.runtime;
 }
 
+/* A device inside an environment is grouped apart, its group named with the environment it lives in. */
 function groupTitle(device: DeviceInfo, active: boolean): string {
+    const title = kindTitle(device, active);
+    return device.inside === undefined ? title : i18next.t('panels:devices.group.inside', { group: title, environment: device.inside.title });
+}
+
+function kindTitle(device: DeviceInfo, active: boolean): string {
     if (active) {
         return device.platform === 'ios' ? i18next.t('panels:devices.group.runningIos') : i18next.t('panels:devices.group.runningAndroid');
     }
@@ -61,7 +68,8 @@ function groupDevices(devices: DeviceInfo[]): DeviceGroup[] {
     const groups = new Map<string, DeviceGroup>();
     for (const device of devices) {
         const active = device.kind === 'simulator' && device.state === 'booted';
-        const key = `${active ? 'active' : 'available'}:${device.platform}:${device.kind}`;
+        const place = device.inside === undefined ? '' : `:${device.inside.environment}`;
+        const key = `${active ? 'active' : 'available'}:${device.platform}:${device.kind}${place}`;
         const group = groups.get(key) ?? {
             key,
             title: groupTitle(device, active),
@@ -77,7 +85,8 @@ function groupDevices(devices: DeviceInfo[]): DeviceGroup[] {
 
 function openDeviceView(device: DeviceInfo): void {
     const document = useDocument.getState();
-    const existing = document.views.find((view) => view.kind === 'device' && deviceMatches(device, view.device));
+    const projectId = useProject.getState().current?.projectId ?? null;
+    const existing = document.views.find((view) => view.kind === 'device' && deviceMatches(device, deviceOf(view), projectId));
     if (existing) {
         document.setActiveView(existing.id);
         return;
@@ -355,9 +364,11 @@ export function DevicesPanel() {
     const streamingAllowed = useServer((state) => state.streamingAllowed);
     const machineName = useEndpointLabel(endpointId) ?? t('devices.thisMachine');
     const row = useDeviceList(endpointId);
+    const projectId = useProject((state) => state.current?.projectId ?? null);
     const [selection, setSelection] = useState<{ endpointId: string; device: DeviceReference } | null>(null);
     const collapsedGroups = useDevices((state) => state.collapsedGroups);
-    const selectedDevice = selection?.endpointId === endpointId ? (row.devices.find((device) => deviceMatches(device, selection.device)) ?? null) : null;
+    const selectedDevice =
+        selection?.endpointId === endpointId ? (row.devices.find((device) => deviceMatches(device, selection.device, projectId)) ?? null) : null;
     useEffect(
         () => (connection.status === 'open' && streamingAllowed ? deviceClientFor(endpointId)?.watch() : undefined),
         [connection.status, endpointId, streamingAllowed]

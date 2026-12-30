@@ -21,8 +21,10 @@ import {
     nodeChats,
     rectBeside,
     spellsOutMembers,
+    storedDeviceOf,
     storedPathOf,
     withMemberIds,
+    type DeviceReference,
     type ProjectCanvasView,
     type ProjectContent,
     type ProjectDiagramView,
@@ -226,7 +228,7 @@ interface Checked {
     url: string | undefined;
     path: string | undefined;
     cwd: string | undefined;
-    device: ProjectNode['device'];
+    device: DeviceReference | undefined;
     artifact: { reference: NonNullable<ProjectNode['artifact']>; title: string } | undefined;
     routine: { id: string; title: string } | undefined;
 }
@@ -299,7 +301,7 @@ async function checkNode(spec: NodeSpec, call: ServerActionCall): Promise<Checke
         url: spec.url == null ? undefined : checkUrl(spec.url),
         path: spec.path == null ? undefined : await checkPath(place.folder, spec.path, (folder) => host.checkouts.paths(folder)),
         cwd: spec.cwd == null ? undefined : await checkCwd(place.folder, spec.cwd, (folder) => host.checkouts.paths(folder)),
-        device: spec.device == null ? undefined : await machineDevice(host, spec.device),
+        device: spec.device == null ? undefined : await machineDevice(call.context, spec.device),
         artifact: spec.artifact == null ? undefined : await checkArtifact(call, spec.artifact, spec.artifactVersion),
         routine: spec.routine == null ? undefined : await checkRoutine(call, spec.routine)
     };
@@ -400,7 +402,7 @@ async function createNodes(call: ServerActionCall, viewId: string, specs: readon
                 ...(url === undefined ? {} : { url }),
                 ...(path === undefined ? {} : { path: storedPathOf(place.folder, path) }),
                 ...(spec.source == null ? {} : { viewId: spec.source }),
-                ...(device === undefined ? {} : { device }),
+                ...(device === undefined ? {} : storedDeviceOf(device)),
                 ...(cwd === undefined ? {} : { cwd }),
                 ...(artifact === undefined ? {} : { artifact: artifact.reference }),
                 ...(routine === undefined ? {} : { routine: routine.id })

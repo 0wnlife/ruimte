@@ -52,6 +52,33 @@ beforeEach(async () => {
 const EMULATOR = { ...SIMULATOR, deviceId: 'Pixel_10_Pro', backendId: 'android', platform: 'android' as const, name: 'Pixel 10 Pro' };
 
 describe('DeviceDriver', () => {
+    test('a swipe the person stops is dropped on a device that felt nothing of it yet, and lets go where it got to on any other', async () => {
+        let checks = 0;
+        const refusing = new DeviceDriver({
+            home,
+            manager,
+            timers,
+            sleep: async () => undefined,
+            gate: { admit: () => null, recheck: () => ((checks += 1) % 3 === 0 ? { code: 'device-paused', message: 'Paused' } : null) }
+        });
+        const swipe = async (): Promise<unknown> => {
+            await refusing.shot('chat-1', SIMULATOR, 'node-1');
+            return refusing.swipe('chat-1', SIMULATOR, { x: 100, y: 2000 }, { x: 100, y: 200 }).catch((error: { code?: string }) => error.code);
+        };
+
+        expect(await swipe()).toBe('device-paused');
+        expect(backend.source.inputs.map((input) => (input.kind === 'pointer' ? input.phase : input.kind))).toEqual(['down', 'move', 'move', 'up']);
+
+        backend.source.inputs.length = 0;
+        let canceled = 0;
+        backend.source.cancel = () => {
+            canceled += 1;
+        };
+        expect(await swipe()).toBe('device-paused');
+        expect(canceled).toBe(1);
+        expect(backend.source.inputs.some((input) => input.kind === 'pointer' && input.phase === 'up')).toBe(false);
+    });
+
     test('a caller named like a path still hands files only from its own folders', () => {
         const folders = driver.pathFolders('..', { inside: false }).filter((folder) => folder.startsWith(home));
 

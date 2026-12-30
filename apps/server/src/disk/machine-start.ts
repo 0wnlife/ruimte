@@ -175,12 +175,18 @@ async function sharedGitFolder(folder: string): Promise<string | null> {
 // As many links as Linux follows in one path.
 const MAX_LINKS = 40;
 
+/* A folder or link on the way to a path by its real place, and the path it is reached for from there. */
+interface Passed {
+    place: string;
+    path: string;
+}
+
 /*
  * Every folder and link the system passes on its way to a path, by its real place. A link in a folder a process inside can
  * write leads wherever that process says at that moment, so where it leads now tells nothing.
  */
-async function passedOnTheWay(path: string): Promise<string[]> {
-    const passed: string[] = [];
+async function passedOnTheWay(path: string): Promise<Passed[]> {
+    const passed: Passed[] = [];
     let { root: current } = parse(path);
     let names = path.slice(current.length).split(sep);
 
@@ -190,7 +196,7 @@ async function passedOnTheWay(path: string): Promise<string[]> {
         // A name that is not there yet leads nowhere else.
         const target = next === current ? null : await readlink(next).catch(() => null);
 
-        passed.push(next);
+        passed.push({ place: next, path: join(next, ...rest) });
 
         if (target === null) {
             current = next;
@@ -209,6 +215,22 @@ async function passedOnTheWay(path: string): Promise<string[]> {
     }
 
     return passed;
+}
+
+/*
+ * Where a path first enters one of these folders, which are real ones, and how it goes on from there; null when it passes
+ * none. From that point on whoever can write the folder decides where the path leads.
+ */
+export async function entryInto(folders: readonly string[], path: string): Promise<{ folder: string; path: string } | null> {
+    for (const { place, path: onward } of await passedOnTheWay(resolve(path))) {
+        const folder = folders.find((candidate) => isWithin(candidate, place));
+
+        if (folder !== undefined) {
+            return { folder, path: onward };
+        }
+    }
+
+    return null;
 }
 
 /* The folder a process inside can write through which it has a say in what starts in `folder`; null when none has. */
@@ -276,7 +298,8 @@ export async function startPlaceOf(folder: string, program?: string): Promise<St
             const passed = await passedOnTheWay(asked);
             judged = await realOfNearest(asked);
             const reached =
-                folders.find((written) => passed.some((place) => isWithin(written, place))) ?? (await reaches(inside, folders, judged, program === undefined));
+                folders.find((written) => passed.some(({ place }) => isWithin(written, place))) ??
+                (await reaches(inside, folders, judged, program === undefined));
 
             if (reached !== null) {
                 return {

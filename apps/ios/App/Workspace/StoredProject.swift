@@ -106,8 +106,8 @@ extension StoredView: Identifiable {
         return nil
     }
 
-    var deviceReference: StoredDeviceViewDevice? {
-        if case .device(let view) = self { return view.device }
+    var deviceReference: DeviceReference? {
+        if case .device(let view) = self { return DeviceReference(view) }
         return nil
     }
 

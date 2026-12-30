@@ -14,6 +14,13 @@ const KEY_FRAME_FLAG = 0x20;
 const HEADER_BYTES = 12;
 const MAX_PACKET_BYTES = 8 * 1024 * 1024;
 
+/* The id that keeps one start of the server apart from another. The server reads it as a signed 32-bit number, so it stays below 31 bits. */
+export function newScid(random: () => number = Math.random): string {
+    return Math.floor(random() * 0x7fffffff)
+        .toString(16)
+        .padStart(8, '0');
+}
+
 const TYPE_INJECT_KEYCODE = 0;
 const TYPE_INJECT_TOUCH_EVENT = 2;
 const TYPE_INJECT_SCROLL_EVENT = 3;
@@ -33,7 +40,8 @@ const ACTION_DOWN = 0;
 const ACTION_UP = 1;
 const ACTION_MOVE = 2;
 
-const KEYCODES = {
+/* Android `KeyEvent` codes of the buttons a device announces. */
+export const ANDROID_BUTTON_KEYCODES = {
     home: 3,
     back: 4,
     lock: 26,
@@ -90,6 +98,11 @@ const HID_KEYCODES: ReadonlyMap<number, number> = new Map([
     [0xe6, 58],
     [0xe7, 118]
 ]);
+
+/* The Android `KeyEvent` code of a USB HID keyboard usage, or undefined for a key Android has no code for. */
+export function androidKeycodeOf(usage: number): number | undefined {
+    return HID_KEYCODES.get(usage);
+}
 
 /* Android `KeyEvent` meta state of each modifier usage while it is held: the side's own flag and the either-side one. */
 const MODIFIER_META: ReadonlyMap<number, number> = new Map([
@@ -236,7 +249,7 @@ export class ScrcpyVideoReader {
 }
 
 /* The acknowledgement of a clipboard write, or the text of the device clipboard the server was asked for. */
-type ScrcpyDeviceMessage = { kind: 'ack'; sequence: bigint } | { kind: 'clipboard'; text: string };
+export type ScrcpyDeviceMessage = { kind: 'ack'; sequence: bigint } | { kind: 'clipboard'; text: string };
 
 /* Reads what the server sends back on the control socket; a keyboard's output is read past. */
 export class ScrcpyDeviceMessageReader {
@@ -400,7 +413,7 @@ export function controlMessages(input: DeviceInput, screen: ScreenSize, metaStat
             if (input.button === 'swipeHome') {
                 return controlMessages({ kind: 'button', button: 'home' }, screen);
             }
-            const keycode = KEYCODES[input.button];
+            const keycode = ANDROID_BUTTON_KEYCODES[input.button];
             return [encodeKeycode(ACTION_DOWN, keycode), encodeKeycode(ACTION_UP, keycode)];
         }
         case 'rotate':

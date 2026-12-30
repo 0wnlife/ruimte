@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import {
     deviceMatches,
+    deviceReachable,
     DeviceUnavailableSchema,
     type DeviceAction,
     type DeviceInfo,
@@ -19,10 +20,13 @@ import {
     type LiveStreamFrame
 } from '@ruimte/contracts';
 import { LiveSinks, type LiveEvent, type LiveSink } from '../client-sinks.ts';
+import { devicePrefixOf } from '../disk/copy-out.ts';
+import { readInsideOnly } from '../disk/inside-path.ts';
 import { FrameFanout, streamKeyOf } from '../streams/frame-fanout.ts';
 import { LiveStreamHub, type LiveFrameSource } from '../streams/live-stream.ts';
-import { DeviceError, isDeviceErrorCode } from './device-error.ts';
-import { actionPaths } from './device-paths.ts';
+import { DeviceError, deviceErrorOf } from './device-error.ts';
+import { DeviceFiles, NOTHING_KEPT, type DeviceFile, type HandedFiles, type KeepFiles } from './device-files.ts';
+import { actionPaths, mapActionPaths } from './device-paths.ts';
 import type { DeviceTree } from './device-tree.ts';
 
 /* How long `device_start` waits for a device to finish starting, well within the MCP request's own limit. */
@@ -32,6 +36,8 @@ export interface DeviceSource extends LiveFrameSource {
     input(input: DeviceInput): void | Promise<void>;
     /* A chord of USB HID keyboard usages, pressed in order and let go in reverse; absent on a source without a keyboard. */
     keys?(usages: readonly number[]): void | Promise<void>;
+    /* Drops a gesture whose input is held back until the finger comes up; absent on a source that sends each phase as it comes. */
+    cancel?(): void;
     /* Puts the text on the device's clipboard and pastes it where the focus is; absent on a source that cannot. */
     paste?(text: string): Promise<void>;
     /* The clipboard through the session, for a device whose clipboard only its screen server reaches. */
@@ -81,8 +87,11 @@ export interface DeviceBackend {
     ready?(deviceId: string): Promise<DeviceInfo>;
     shutdown?(deviceId: string): Promise<DeviceInfo>;
     detail?(deviceId: string): Promise<DeviceSettings>;
-    /* `session` is the device's open source, for an action that goes through it; null while nobody has the device open. */
-    action?(deviceId: string, action: DeviceAction, session: DeviceSource | null): Promise<DeviceSettings>;
+    /*
+     * `session` is the device's open source, for an action that goes through it; null while nobody has the device open.
+     * `keep` is for an action whose files are read on after it.
+     */
+    action?(deviceId: string, action: DeviceAction, session: DeviceSource | null, keep: KeepFiles): Promise<DeviceSettings>;
     createSource?(deviceId: string): DeviceSource;
     /* A png of the screen as it is now, at the device's own resolution. */
     screenshot?(deviceId: string): Promise<Uint8Array>;
@@ -106,6 +115,52 @@ export interface DeviceBackend {
     closeAll?(): void;
 }
 
+/* The devices inside the environments that were asked, as one survey found them. */
+export interface InsideSurvey {
+    devices: DeviceInfo[];
+    unavailable: DeviceUnavailable[];
+    /* Whether any of them has devices to ask for and answered. */
+    answered: boolean;
+}
+
+/* The backends that come and go with the environments projects run in (`inside-devices.ts`). */
+export interface InsideBackends {
+    /* The devices inside every environment that is ready. */
+    survey(): Promise<InsideSurvey>;
+    /* Those inside the environment of one project alone, so a slow one of another project holds nobody up. */
+    surveyOf(projectId: string): Promise<InsideSurvey>;
+    /* Why nothing inside the environment of a project can be asked now; null when it can, and for one that runs on the machine. */
+    refusal(projectId: string): string | null;
+    /* The backends inside the environment of a project; none when it runs in another one, and it rejects with the reason while that cannot be asked. */
+    of(projectId: string, environment: string): Promise<readonly DeviceBackend[]>;
+    /* A backend found before, without looking again. */
+    known(backendId: string): DeviceBackend | undefined;
+    /* The same, looking inside when that was not done yet, such as after a restart. */
+    resolve(backendId: string): Promise<DeviceBackend | undefined>;
+    /* Told the backends that ended, since what they reach is gone. */
+    onGone(listener: (backendIds: ReadonlySet<string>) => void): void;
+    closeAll(): void;
+}
+
+const NONE_INSIDE: InsideSurvey = { devices: [], unavailable: [], answered: false };
+
+/* A manager of the machine's own devices alone. */
+export const NOTHING_INSIDE: InsideBackends = {
+    survey: async () => NONE_INSIDE,
+    surveyOf: async () => NONE_INSIDE,
+    refusal: () => null,
+    of: async () => [],
+    known: () => undefined,
+    resolve: async () => undefined,
+    onGone: () => undefined,
+    closeAll: () => undefined
+};
+
+/* A manager without rules or copies of its own, for one that hands a device what it is given. */
+function anyFile(): DeviceFiles {
+    return new DeviceFiles({ refuse: async () => undefined, copy: async () => null }, { devicePrefix: devicePrefixOf(''), hold: () => () => undefined });
+}
+
 interface DeviceSession {
     clients: Set<string>;
     /* The daemon's own holders, each a viewer of the stream, since input only reaches a running source. */
@@ -116,24 +171,28 @@ interface DeviceSession {
     unregister: () => void;
 }
 
+/* As many as `DeviceListResultSchema` takes. */
+const UNAVAILABLE_MAX = 16;
+
 /* What a client that names no formats draws, since it predates H.264. */
 const FORMATS_BEFORE_H264: readonly DeviceVideoFormat[] = ['jpeg', 'hevc'];
 
 export class DeviceManager {
     readonly streams: LiveStreamHub;
     private readonly backends: Map<string, DeviceBackend>;
+    private readonly inside: InsideBackends;
     private readonly sessions = new Map<string, DeviceSession>();
     private readonly sinks = new LiveSinks();
     private readonly frames: FrameFanout;
+    private readonly files: DeviceFiles;
 
-    private readonly refusePath: (path: string) => Promise<void>;
-
-    /* `refusePath` rejects a path on the machine a device may not be handed, such as the machine's own state. */
-    constructor(backends: DeviceBackend[], streams = new LiveStreamHub(), refusePath: (path: string) => Promise<void> = async () => undefined) {
+    constructor(backends: DeviceBackend[], streams = new LiveStreamHub(), files: DeviceFiles = anyFile(), inside: InsideBackends = NOTHING_INSIDE) {
         this.backends = new Map(backends.map((backend) => [backend.id, backend]));
+        this.inside = inside;
+        inside.onGone((backendIds) => this.destroyOf(backendIds));
         this.streams = streams;
         this.frames = new FrameFanout(streams, this.sinks);
-        this.refusePath = refusePath;
+        this.files = files;
     }
 
     subscribe(clientId: string, sink: LiveSink): () => void {
@@ -144,12 +203,47 @@ export class DeviceManager {
         return (await this.survey()).devices;
     }
 
+    /*
+     * The devices the agents of a project reach, those inside its environment first. While that cannot be asked, or did not
+     * answer in full, it fails with the reason, since what is left would pass for all there are.
+     */
+    async listFor(projectId: string): Promise<DeviceInfo[]> {
+        this.requireInside(projectId);
+        const inside = this.inside.surveyOf(projectId).then((survey) => {
+            if (survey.unavailable.length > 0) {
+                throw new DeviceError('device-environment-unavailable', survey.unavailable.map(({ message }) => message).join('; '));
+            }
+
+            return survey;
+        });
+        const survey = await this.surveyWith(inside);
+        // Again, since what an environment that went meanwhile did not answer is in no list and no failure.
+        this.requireInside(projectId);
+        const devices = survey.devices.filter((device) => deviceReachable(device, projectId));
+
+        return [...devices.filter((device) => device.inside !== undefined), ...devices.filter((device) => device.inside === undefined)];
+    }
+
+    private requireInside(projectId: string): void {
+        const refusal = this.inside.refusal(projectId);
+        if (refusal !== null) {
+            throw new DeviceError('device-environment-unavailable', refusal);
+        }
+    }
+
     async survey(): Promise<{ devices: DeviceInfo[]; unavailable: DeviceUnavailable[] }> {
+        return await this.surveyWith(this.inside.survey());
+    }
+
+    /* The machine's devices with those inside the environments `asked` answers for. */
+    private async surveyWith(asked: Promise<InsideSurvey>): Promise<{ devices: DeviceInfo[]; unavailable: DeviceUnavailable[] }> {
         const backends = [...this.backends.values()];
-        const results = await Promise.allSettled(backends.map((backend) => backend.list()));
-        const devices = results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []));
+        const [inside, results] = await Promise.all([asked, Promise.allSettled(backends.map((backend) => backend.list()))]);
+        // The machine's own first, which the sort keeps for two of one name and runtime: a client from before `inside` takes the first that matches.
+        const devices = [...results.flatMap((result) => (result.status === 'fulfilled' ? result.value : [])), ...inside.devices];
         const failure = results.find((result) => result.status === 'rejected');
-        if (failure?.status === 'rejected' && results.every((result) => result.status === 'rejected')) {
+        const nothingInside = !inside.answered && inside.unavailable.length === 0;
+        if (failure?.status === 'rejected' && nothingInside && results.every((result) => result.status === 'rejected')) {
             throw failure.reason;
         }
         const unavailable = results.flatMap((result, index): DeviceUnavailable[] => {
@@ -157,7 +251,7 @@ export class DeviceManager {
                 return [];
             }
 
-            const error = this.sourceError(result.reason);
+            const error = deviceErrorOf(result.reason);
             // A tool can write pages to stderr. Its diagnostics must fit beside the devices that answered.
             const message = error.message.slice(0, DeviceUnavailableSchema.shape.message.maxLength ?? undefined);
 
@@ -166,12 +260,12 @@ export class DeviceManager {
 
         return {
             devices: devices.sort((left, right) => left.name.localeCompare(right.name) || left.runtime.localeCompare(right.runtime)),
-            unavailable
+            unavailable: [...unavailable, ...inside.unavailable].slice(0, UNAVAILABLE_MAX)
         };
     }
 
     async boot(backendId: string, platform: DevicePlatform, deviceId: string): Promise<DeviceInfo> {
-        const backend = this.backend(backendId, platform);
+        const backend = await this.resolve(backendId, platform);
         if (!backend.boot) {
             throw new DeviceError('device-action-unavailable', 'This device cannot be started by Ruimte');
         }
@@ -180,13 +274,13 @@ export class DeviceManager {
 
     /* The device once it can be operated; null from a backend that cannot tell when that is. */
     async ready(backendId: string, platform: DevicePlatform, deviceId: string): Promise<DeviceInfo | null> {
-        const backend = this.backend(backendId, platform);
+        const backend = await this.resolve(backendId, platform);
 
         return backend.ready ? backend.ready(deviceId) : null;
     }
 
     async shutdown(backendId: string, platform: DevicePlatform, deviceId: string): Promise<DeviceInfo> {
-        const backend = this.backend(backendId, platform);
+        const backend = await this.resolve(backendId, platform);
         if (!backend.shutdown) {
             throw new DeviceError('device-action-unavailable', 'This device cannot be shut down by Ruimte');
         }
@@ -196,7 +290,7 @@ export class DeviceManager {
     }
 
     async detail(backendId: string, platform: DevicePlatform, deviceId: string): Promise<DeviceSettings> {
-        const backend = this.backend(backendId, platform);
+        const backend = await this.resolve(backendId, platform);
         if (!backend.detail) {
             throw new DeviceError('device-tools-unavailable', 'This device has no tools in Ruimte');
         }
@@ -206,26 +300,50 @@ export class DeviceManager {
     /* Read only and never refused: a device that cannot say, for whatever reason, has an unknown battery. */
     async power(backendId: string, platform: DevicePlatform, deviceId: string): Promise<DevicePower | null> {
         try {
-            return (await this.backend(backendId, platform).power?.(deviceId)) ?? null;
+            return (await (await this.resolve(backendId, platform)).power?.(deviceId)) ?? null;
         } catch {
             return null;
         }
     }
 
     async action(action: DeviceAction): Promise<DeviceSettings> {
-        const backend = this.backend(action.backendId, action.platform);
+        const backend = await this.resolve(action.backendId, action.platform);
         if (!backend.action) {
             throw new DeviceError('device-tools-unavailable', 'This device has no tools in Ruimte');
         }
         for (const path of actionPaths(action)) {
-            await this.checkPath(path);
+            await this.checkPath(path, backend);
         }
         if (action.action === 'erase') {
             // An erased device shows nothing of before, so nobody keeps watching it.
             this.destroy(sessionKey(action.backendId, action.deviceId));
             backend.closeTree?.(action.deviceId);
         }
-        return backend.action(action.deviceId, action, this.sessions.get(sessionKey(action.backendId, action.deviceId))?.source ?? null);
+        const act = (handed: DeviceAction, keep: KeepFiles): Promise<DeviceSettings> =>
+            backend.action!(action.deviceId, handed, this.sessions.get(sessionKey(action.backendId, action.deviceId))?.source ?? null, keep);
+
+        // A device inside reads its files there, by their path there.
+        return this.backends.has(backend.id) ? await this.withFiles(action, act) : await act(action, NOTHING_KEPT);
+    }
+
+    /* What a device of this machine reads for these files, for an agent whose files were judged where they are. */
+    hand(files: readonly DeviceFile[]): Promise<HandedFiles> {
+        return this.files.hand(files);
+    }
+
+    /* The action with a copy in the place of every path that something else could stand at by the time the device reads it. */
+    private async withFiles(action: DeviceAction, act: (handed: DeviceAction, keep: KeepFiles) => Promise<DeviceSettings>): Promise<DeviceSettings> {
+        const paths = [...new Set(actionPaths(action))];
+        const handed = await this.files.hand(paths.map((path) => ({ path, inside: null })));
+
+        try {
+            return await act(
+                mapActionPaths(action, (path) => handed.paths[paths.indexOf(path)]!),
+                () => handed.keep()
+            );
+        } finally {
+            await handed.done();
+        }
     }
 
     async open(
@@ -279,7 +397,7 @@ export class DeviceManager {
         try {
             await holding;
         } catch (error) {
-            throw this.sourceError(error);
+            throw deviceErrorOf(error);
         }
         return session.info;
     }
@@ -299,26 +417,35 @@ export class DeviceManager {
         this.leave(key, holderId);
     }
 
-    /* The device a reference points at on this machine, asking only the backends that could have it; null when none has it. */
-    async find(reference: DeviceReference): Promise<DeviceInfo | null> {
-        const backends = [...this.backends.values()].filter(
+    /*
+     * The device a reference of a project points at, asking only the backends that could have it; null when none has it,
+     * and for a device inside when the reference is of no project here. A device of the machine never stands in for one
+     * inside, not even while its environment cannot be asked.
+     */
+    async find(reference: DeviceReference, projectId: string | null): Promise<DeviceInfo | null> {
+        if (reference.inside !== undefined && projectId === null) {
+            return null;
+        }
+        const possible =
+            reference.inside === undefined || projectId === null ? [...this.backends.values()] : await this.inside.of(projectId, reference.inside.environment);
+        const backends = possible.filter(
             (backend) => backend.platform === reference.platform && (backend.kinds === undefined || backend.kinds.includes(reference.kind))
         );
         const results = await Promise.allSettled(backends.map((backend) => backend.list()));
         const devices = results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []));
-        const found = devices.find((device) => deviceMatches(device, reference));
+        const found = devices.find((device) => deviceMatches(device, reference, projectId));
         if (found) {
             return found;
         }
         const failure = results.find((result) => result.status === 'rejected');
         if (failure?.status === 'rejected') {
-            throw this.sourceError(failure.reason);
+            throw deviceErrorOf(failure.reason);
         }
         return null;
     }
 
     async screenshot(backendId: string, platform: DevicePlatform, deviceId: string): Promise<Uint8Array> {
-        const backend = this.backend(backendId, platform);
+        const backend = await this.resolve(backendId, platform);
         const take = backend.screenshot?.bind(backend);
         if (!take) {
             throw new DeviceError('device-capture-unavailable', 'This device cannot be photographed by Ruimte');
@@ -327,7 +454,7 @@ export class DeviceManager {
     }
 
     async startRecording(backendId: string, platform: DevicePlatform, deviceId: string, file: string): Promise<void> {
-        const backend = this.backend(backendId, platform);
+        const backend = await this.resolve(backendId, platform);
         const start = backend.startRecording?.bind(backend);
         if (!start) {
             throw new DeviceError('device-action-unavailable', 'This device cannot be recorded by Ruimte');
@@ -336,7 +463,7 @@ export class DeviceManager {
     }
 
     async stopRecording(backendId: string, platform: DevicePlatform, deviceId: string): Promise<string> {
-        const backend = this.backend(backendId, platform);
+        const backend = await this.resolve(backendId, platform);
         const stop = backend.stopRecording?.bind(backend);
         if (!stop) {
             throw new DeviceError('device-action-unavailable', 'This device cannot be recorded by Ruimte');
@@ -349,7 +476,7 @@ export class DeviceManager {
      * what the clipboard holds after. A device whose backend has no clipboard of its own needs to be open.
      */
     async clipboard(backendId: string, platform: DevicePlatform, deviceId: string, clientId: string, text?: string, paste = false): Promise<string> {
-        const backend = this.backend(backendId, platform);
+        const backend = await this.resolve(backendId, platform);
         const session = this.sessions.get(sessionKey(backendId, deviceId));
         const source = session?.clients.has(clientId) ? session.source : null;
         return this.guarded(async () => {
@@ -395,6 +522,15 @@ export class DeviceManager {
         await this.guarded(async () => source.input(input));
     }
 
+    /*
+     * Ends a pointer gesture that must not go on: one the device has not felt yet is dropped, and otherwise the finger
+     * comes up where it got to, since it would stay on the glass.
+     */
+    async abandonPointer(backendId: string, deviceId: string, clientId: string, at: { x: number; y: number }): Promise<void> {
+        const { source } = this.openFor(backendId, deviceId, clientId);
+        await this.guarded(async () => (source.cancel ? source.cancel() : source.input({ kind: 'pointer', phase: 'up', ...at })));
+    }
+
     async keys(backendId: string, deviceId: string, clientId: string, usages: readonly number[]): Promise<void> {
         const { source } = this.openFor(backendId, deviceId, clientId);
         const keys = source.keys?.bind(source);
@@ -423,11 +559,11 @@ export class DeviceManager {
 
     /* Whether Ruimte types on this device; a backend that types through keys needs the device to take input. */
     canType(device: DeviceInfo): boolean {
-        return this.backends.get(device.backendId)?.type !== undefined && device.capabilities.input;
+        return this.known(device.backendId)?.type !== undefined && device.capabilities.input;
     }
 
     async type(backendId: string, platform: DevicePlatform, deviceId: string, text: string, keyboard: () => Promise<DeviceKeyboard>): Promise<void> {
-        const backend = this.backend(backendId, platform);
+        const backend = await this.resolve(backendId, platform);
         const type = backend.type?.bind(backend);
         if (!type) {
             throw new DeviceError('device-input-unavailable', 'Ruimte cannot type on this device');
@@ -436,11 +572,11 @@ export class DeviceManager {
     }
 
     canTree(device: DeviceInfo): boolean {
-        return this.backends.get(device.backendId)?.tree !== undefined;
+        return this.known(device.backendId)?.tree !== undefined;
     }
 
     async tree(backendId: string, platform: DevicePlatform, deviceId: string): Promise<DeviceTree> {
-        const backend = this.backend(backendId, platform);
+        const backend = await this.resolve(backendId, platform);
         const read = backend.tree?.bind(backend);
         if (!read) {
             throw new DeviceError('device-tree-unavailable', 'Ruimte cannot read the accessibility tree of this device');
@@ -449,7 +585,7 @@ export class DeviceManager {
     }
 
     closeTree(backendId: string, deviceId: string): void {
-        this.backends.get(backendId)?.closeTree?.(deviceId);
+        this.known(backendId)?.closeTree?.(deviceId);
     }
 
     closeAll(): void {
@@ -459,14 +595,22 @@ export class DeviceManager {
         for (const backend of this.backends.values()) {
             backend.closeAll?.();
         }
+        this.inside.closeAll();
     }
 
-    private async checkPath(path: string): Promise<void> {
+    private async checkPath(path: string, backend: DeviceBackend): Promise<void> {
         if (!isAbsolute(path)) {
             throw new DeviceError('device-path-refused', `${path} is not a path on this machine: name it from the root`);
         }
+        const only = readInsideOnly(path);
+        if (only !== null && this.backends.has(backend.id)) {
+            throw new DeviceError(
+                'device-path-refused',
+                `${only.path} exists only inside an environment, and a device of this machine reads this machine's files`
+            );
+        }
         try {
-            await this.refusePath(path);
+            await this.files.refuse(path);
         } catch (error) {
             throw new DeviceError('device-path-refused', error instanceof Error ? error.message : `${path} is not handed to a device`);
         }
@@ -503,7 +647,7 @@ export class DeviceManager {
         if (running) {
             return joined(running);
         }
-        const backend = this.backend(backendId, platform);
+        const backend = await this.resolve(backendId, platform);
         if (!backend.createSource) {
             throw new DeviceError('device-capture-unavailable', 'Device capture is not installed on this machine');
         }
@@ -514,6 +658,9 @@ export class DeviceManager {
         if (device.state !== 'booted') {
             throw new DeviceError('device-not-booted', 'Start the device before opening it');
         }
+        if (this.known(backendId) !== backend) {
+            throw new DeviceError('device-not-found', 'The environment this device lives in went away while it was opened');
+        }
         // Another open may have made the session while this one listed the devices.
         const raced = this.sessions.get(key);
         if (raced) {
@@ -523,7 +670,7 @@ export class DeviceManager {
         try {
             source = backend.createSource(deviceId);
         } catch (error) {
-            throw this.sourceError(error);
+            throw deviceErrorOf(error);
         }
         if (formats !== null) {
             requireFormat(source, formats);
@@ -548,8 +695,12 @@ export class DeviceManager {
         }
     }
 
-    private backend(backendId: string, platform: DevicePlatform): DeviceBackend {
-        const backend = this.backends.get(backendId);
+    private known(backendId: string): DeviceBackend | undefined {
+        return this.backends.get(backendId) ?? this.inside.known(backendId);
+    }
+
+    private async resolve(backendId: string, platform: DevicePlatform): Promise<DeviceBackend> {
+        const backend = this.backends.get(backendId) ?? (await this.inside.resolve(backendId));
         if (!backend || backend.platform !== platform) {
             throw new DeviceError('platform-unavailable', `${platform === 'ios' ? 'iOS' : 'Android'} devices are not available on this machine`);
         }
@@ -563,6 +714,14 @@ export class DeviceManager {
                 ? { event: 'device.frame', payload: frameHeader(session.info, frame), bytes: frame.data }
                 : { event: 'device.frame', payload: { ...frameHeader(session.info, frame), data: Buffer.from(frame.data).toString('base64') } };
         await this.guarded(() => this.frames.start(key, session.streamId, clientId, events));
+    }
+
+    private destroyOf(backendIds: ReadonlySet<string>): void {
+        for (const [key, session] of [...this.sessions]) {
+            if (backendIds.has(session.info.backendId)) {
+                this.destroy(key);
+            }
+        }
     }
 
     private destroy(key: string): void {
@@ -580,19 +739,8 @@ export class DeviceManager {
         try {
             return await work();
         } catch (error) {
-            throw this.sourceError(error);
+            throw deviceErrorOf(error);
         }
-    }
-
-    private sourceError(error: unknown): DeviceError {
-        if (error instanceof DeviceError) {
-            return error;
-        }
-        // The capture helper names its own failures; a code from anywhere else is not one a client knows.
-        if (error instanceof Error && 'code' in error && typeof error.code === 'string' && isDeviceErrorCode(error.code)) {
-            return new DeviceError(error.code, error.message);
-        }
-        return new DeviceError('device-helper-failed', error instanceof Error ? error.message : 'The device capture helper failed');
     }
 }
 

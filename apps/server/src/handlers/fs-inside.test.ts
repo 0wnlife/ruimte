@@ -154,7 +154,7 @@ function setUp(
     dispatcher = new Dispatcher();
     fsArea({
         watcher: new FolderWatcher('linux', new FakeWatch(), 0),
-        inside: { places: inside, watcher: insideWatcher, copies: new InsideCopies({ temp: machineFolder }) },
+        inside: { places: inside, watcher: insideWatcher, copies: new InsideCopies({ home: '/ruimte-home', temp: machineFolder }) },
         boundaryOf: async () => ({ folders: [...folders], worktreesOf: async () => [], worktreesRoot: join(machineFolder, 'worktrees') }),
         machineHome,
         language,

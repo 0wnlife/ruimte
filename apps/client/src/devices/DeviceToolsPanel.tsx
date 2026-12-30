@@ -19,7 +19,6 @@ import {
 import { formatClockDuration } from '@adecore/ui/format';
 import {
     devicePermissions,
-    deviceTools,
     type DeviceAction,
     type DeviceColorFilter,
     type DeviceInfo,
@@ -37,6 +36,7 @@ import type { DeviceActionBody } from '@/devices/control';
 import { copyScreenshot, placeScreenshotOnCanvas, saveScreenshot, startRecording, stopRecording } from '@/devices/device-capture';
 import { isInstallable, isMedia } from '@/devices/device-files';
 import { MachineFilePicker } from '@/devices/MachineFilePicker';
+import { personTools } from '@/devices/person-input';
 import { lastSegment, separatorFor } from '@/paths/machine-path';
 import { useEndpointId } from '@/state/current-endpoint';
 import { useProject } from '@/state/project';
@@ -116,7 +116,7 @@ export function DeviceToolsPanel({ device, onClose }: { device: DeviceInfo; onCl
         }
     };
 
-    const tools = deviceTools(device);
+    const tools = personTools(device);
     const has = (tool: DeviceTool): boolean => tools.includes(tool);
     /* A tool a person reaches through a request of its own, which the machine has to name too. */
     const canCapture = has('capture') && answersCapture;

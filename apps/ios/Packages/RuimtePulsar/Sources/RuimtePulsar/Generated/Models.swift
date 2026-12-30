@@ -14919,8 +14919,9 @@ public struct DeviceInfo: Codable, Sendable, Equatable {
     public let `state`: DeviceState
     public let `reason`: String?
     public let `capabilities`: DeviceCapabilities
+    public let `inside`: DeviceInfoInside?
 
-    public init(`deviceId`: String, `backendId`: String, `platform`: DevicePlatform, `kind`: DeviceKind, `name`: String, `runtime`: String, `state`: DeviceState, `reason`: String? = nil, `capabilities`: DeviceCapabilities) {
+    public init(`deviceId`: String, `backendId`: String, `platform`: DevicePlatform, `kind`: DeviceKind, `name`: String, `runtime`: String, `state`: DeviceState, `reason`: String? = nil, `capabilities`: DeviceCapabilities, `inside`: DeviceInfoInside? = nil) {
         self.`deviceId` = `deviceId`
         self.`backendId` = `backendId`
         self.`platform` = `platform`
@@ -14930,6 +14931,7 @@ public struct DeviceInfo: Codable, Sendable, Equatable {
         self.`state` = `state`
         self.`reason` = `reason`
         self.`capabilities` = `capabilities`
+        self.`inside` = `inside`
     }
 
     public init(from decoder: Decoder) throws {
@@ -14943,6 +14945,7 @@ public struct DeviceInfo: Codable, Sendable, Equatable {
         `state` = try container.decode(DeviceState.self, forKey: .`state`)
         `reason` = try container.decodeIfPresent(String.self, forKey: .`reason`)
         `capabilities` = try container.decode(DeviceCapabilities.self, forKey: .`capabilities`)
+        `inside` = try container.decodeIfPresent(DeviceInfoInside.self, forKey: .`inside`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -14956,6 +14959,7 @@ public struct DeviceInfo: Codable, Sendable, Equatable {
         try container.encode(`state`, forKey: .`state`)
         try container.encodeIfPresent(`reason`, forKey: .`reason`)
         try container.encode(`capabilities`, forKey: .`capabilities`)
+        try container.encodeIfPresent(`inside`, forKey: .`inside`)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -14968,6 +14972,7 @@ public struct DeviceInfo: Codable, Sendable, Equatable {
         case `state` = "state"
         case `reason` = "reason"
         case `capabilities` = "capabilities"
+        case `inside` = "inside"
     }
 }
 
@@ -15044,15 +15049,49 @@ public struct DeviceCapabilities: Codable, Sendable, Equatable {
     }
 }
 
+public struct DeviceInfoInside: Codable, Sendable, Equatable {
+    public let `environment`: String
+    public let `title`: String
+    public let `projects`: [String]
+
+    public init(`environment`: String, `title`: String, `projects`: [String]) {
+        self.`environment` = `environment`
+        self.`title` = `title`
+        self.`projects` = `projects`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `environment` = try container.decode(String.self, forKey: .`environment`)
+        `title` = try container.decode(String.self, forKey: .`title`)
+        `projects` = try container.decode([String].self, forKey: .`projects`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`environment`, forKey: .`environment`)
+        try container.encode(`title`, forKey: .`title`)
+        try container.encode(`projects`, forKey: .`projects`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `environment` = "environment"
+        case `title` = "title"
+        case `projects` = "projects"
+    }
+}
+
 public struct DeviceUnavailable: Codable, Sendable, Equatable {
     public let `platform`: DevicePlatform
     public let `code`: String
     public let `message`: String
+    public let `inside`: DeviceUnavailableInside?
 
-    public init(`platform`: DevicePlatform, `code`: String, `message`: String) {
+    public init(`platform`: DevicePlatform, `code`: String, `message`: String, `inside`: DeviceUnavailableInside? = nil) {
         self.`platform` = `platform`
         self.`code` = `code`
         self.`message` = `message`
+        self.`inside` = `inside`
     }
 
     public init(from decoder: Decoder) throws {
@@ -15060,6 +15099,7 @@ public struct DeviceUnavailable: Codable, Sendable, Equatable {
         `platform` = try container.decode(DevicePlatform.self, forKey: .`platform`)
         `code` = try container.decode(String.self, forKey: .`code`)
         `message` = try container.decode(String.self, forKey: .`message`)
+        `inside` = try container.decodeIfPresent(DeviceUnavailableInside.self, forKey: .`inside`)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -15067,12 +15107,46 @@ public struct DeviceUnavailable: Codable, Sendable, Equatable {
         try container.encode(`platform`, forKey: .`platform`)
         try container.encode(`code`, forKey: .`code`)
         try container.encode(`message`, forKey: .`message`)
+        try container.encodeIfPresent(`inside`, forKey: .`inside`)
     }
 
     private enum CodingKeys: String, CodingKey {
         case `platform` = "platform"
         case `code` = "code"
         case `message` = "message"
+        case `inside` = "inside"
+    }
+}
+
+public struct DeviceUnavailableInside: Codable, Sendable, Equatable {
+    public let `environment`: String
+    public let `title`: String
+    public let `projects`: [String]
+
+    public init(`environment`: String, `title`: String, `projects`: [String]) {
+        self.`environment` = `environment`
+        self.`title` = `title`
+        self.`projects` = `projects`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `environment` = try container.decode(String.self, forKey: .`environment`)
+        `title` = try container.decode(String.self, forKey: .`title`)
+        `projects` = try container.decode([String].self, forKey: .`projects`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`environment`, forKey: .`environment`)
+        try container.encode(`title`, forKey: .`title`)
+        try container.encode(`projects`, forKey: .`projects`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `environment` = "environment"
+        case `title` = "title"
+        case `projects` = "projects"
     }
 }
 
@@ -15086,9 +15160,10 @@ public struct DeviceOpenResult: Codable, Sendable, Equatable {
     public let `state`: DeviceState
     public let `reason`: String?
     public let `capabilities`: DeviceCapabilities
+    public let `inside`: DeviceOpenResultInside?
     public let `streamId`: String
 
-    public init(`deviceId`: String, `backendId`: String, `platform`: DevicePlatform, `kind`: DeviceKind, `name`: String, `runtime`: String, `state`: DeviceState, `reason`: String? = nil, `capabilities`: DeviceCapabilities, `streamId`: String) {
+    public init(`deviceId`: String, `backendId`: String, `platform`: DevicePlatform, `kind`: DeviceKind, `name`: String, `runtime`: String, `state`: DeviceState, `reason`: String? = nil, `capabilities`: DeviceCapabilities, `inside`: DeviceOpenResultInside? = nil, `streamId`: String) {
         self.`deviceId` = `deviceId`
         self.`backendId` = `backendId`
         self.`platform` = `platform`
@@ -15098,6 +15173,7 @@ public struct DeviceOpenResult: Codable, Sendable, Equatable {
         self.`state` = `state`
         self.`reason` = `reason`
         self.`capabilities` = `capabilities`
+        self.`inside` = `inside`
         self.`streamId` = `streamId`
     }
 
@@ -15112,6 +15188,7 @@ public struct DeviceOpenResult: Codable, Sendable, Equatable {
         `state` = try container.decode(DeviceState.self, forKey: .`state`)
         `reason` = try container.decodeIfPresent(String.self, forKey: .`reason`)
         `capabilities` = try container.decode(DeviceCapabilities.self, forKey: .`capabilities`)
+        `inside` = try container.decodeIfPresent(DeviceOpenResultInside.self, forKey: .`inside`)
         `streamId` = try container.decode(String.self, forKey: .`streamId`)
     }
 
@@ -15126,6 +15203,7 @@ public struct DeviceOpenResult: Codable, Sendable, Equatable {
         try container.encode(`state`, forKey: .`state`)
         try container.encodeIfPresent(`reason`, forKey: .`reason`)
         try container.encode(`capabilities`, forKey: .`capabilities`)
+        try container.encodeIfPresent(`inside`, forKey: .`inside`)
         try container.encode(`streamId`, forKey: .`streamId`)
     }
 
@@ -15139,7 +15217,40 @@ public struct DeviceOpenResult: Codable, Sendable, Equatable {
         case `state` = "state"
         case `reason` = "reason"
         case `capabilities` = "capabilities"
+        case `inside` = "inside"
         case `streamId` = "streamId"
+    }
+}
+
+public struct DeviceOpenResultInside: Codable, Sendable, Equatable {
+    public let `environment`: String
+    public let `title`: String
+    public let `projects`: [String]
+
+    public init(`environment`: String, `title`: String, `projects`: [String]) {
+        self.`environment` = `environment`
+        self.`title` = `title`
+        self.`projects` = `projects`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `environment` = try container.decode(String.self, forKey: .`environment`)
+        `title` = try container.decode(String.self, forKey: .`title`)
+        `projects` = try container.decode([String].self, forKey: .`projects`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`environment`, forKey: .`environment`)
+        try container.encode(`title`, forKey: .`title`)
+        try container.encode(`projects`, forKey: .`projects`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `environment` = "environment"
+        case `title` = "title"
+        case `projects` = "projects"
     }
 }
 
@@ -20314,6 +20425,7 @@ public struct StoredNode: Codable, Sendable, Equatable {
     public let `url`: String?
     public let `browserOwner`: String?
     public let `device`: StoredNodeDevice?
+    public let `deviceInside`: StoredNodeDeviceInside?
     public let `collapsed`: Bool?
     public let `memberIds`: [String]?
     public let `membersListed`: Bool?
@@ -20329,7 +20441,7 @@ public struct StoredNode: Codable, Sendable, Equatable {
     public let `routine`: String?
     public let `chats`: [[String: JSONValue]]?
 
-    public init(`id`: String, `kind`: StoredNodeKind, `title`: String, `titleSource`: StoredNodeTitleSource? = nil, `x`: Double, `y`: Double, `w`: Double, `h`: Double, `accent`: String? = nil, `cwd`: String? = nil, `command`: String? = nil, `resume`: String? = nil, `provider`: String? = nil, `account`: String? = nil, `providerFixed`: Bool? = nil, `runtimeMode`: String? = nil, `url`: String? = nil, `browserOwner`: String? = nil, `device`: StoredNodeDevice? = nil, `collapsed`: Bool? = nil, `memberIds`: [String]? = nil, `membersListed`: Bool? = nil, `expandedHeight`: Double? = nil, `worktree`: StoredNodeWorktree? = nil, `body`: String? = nil, `color`: String? = nil, `viewId`: String? = nil, `path`: String? = nil, `raw`: [String: JSONValue]? = nil, `machine`: String? = nil, `artifact`: StoredNodeArtifact? = nil, `routine`: String? = nil, `chats`: [[String: JSONValue]]? = nil) {
+    public init(`id`: String, `kind`: StoredNodeKind, `title`: String, `titleSource`: StoredNodeTitleSource? = nil, `x`: Double, `y`: Double, `w`: Double, `h`: Double, `accent`: String? = nil, `cwd`: String? = nil, `command`: String? = nil, `resume`: String? = nil, `provider`: String? = nil, `account`: String? = nil, `providerFixed`: Bool? = nil, `runtimeMode`: String? = nil, `url`: String? = nil, `browserOwner`: String? = nil, `device`: StoredNodeDevice? = nil, `deviceInside`: StoredNodeDeviceInside? = nil, `collapsed`: Bool? = nil, `memberIds`: [String]? = nil, `membersListed`: Bool? = nil, `expandedHeight`: Double? = nil, `worktree`: StoredNodeWorktree? = nil, `body`: String? = nil, `color`: String? = nil, `viewId`: String? = nil, `path`: String? = nil, `raw`: [String: JSONValue]? = nil, `machine`: String? = nil, `artifact`: StoredNodeArtifact? = nil, `routine`: String? = nil, `chats`: [[String: JSONValue]]? = nil) {
         self.`id` = `id`
         self.`kind` = `kind`
         self.`title` = `title`
@@ -20349,6 +20461,7 @@ public struct StoredNode: Codable, Sendable, Equatable {
         self.`url` = `url`
         self.`browserOwner` = `browserOwner`
         self.`device` = `device`
+        self.`deviceInside` = `deviceInside`
         self.`collapsed` = `collapsed`
         self.`memberIds` = `memberIds`
         self.`membersListed` = `membersListed`
@@ -20386,6 +20499,7 @@ public struct StoredNode: Codable, Sendable, Equatable {
         `url` = try container.decodeIfPresent(String.self, forKey: .`url`)
         `browserOwner` = try container.decodeIfPresent(String.self, forKey: .`browserOwner`)
         `device` = try container.decodeIfPresent(StoredNodeDevice.self, forKey: .`device`)
+        `deviceInside` = try container.decodeIfPresent(StoredNodeDeviceInside.self, forKey: .`deviceInside`)
         `collapsed` = try container.decodeIfPresent(Bool.self, forKey: .`collapsed`)
         `memberIds` = try container.decodeIfPresent([String].self, forKey: .`memberIds`)
         `membersListed` = try container.decodeIfPresent(Bool.self, forKey: .`membersListed`)
@@ -20423,6 +20537,7 @@ public struct StoredNode: Codable, Sendable, Equatable {
         try container.encodeIfPresent(`url`, forKey: .`url`)
         try container.encodeIfPresent(`browserOwner`, forKey: .`browserOwner`)
         try container.encodeIfPresent(`device`, forKey: .`device`)
+        try container.encodeIfPresent(`deviceInside`, forKey: .`deviceInside`)
         try container.encodeIfPresent(`collapsed`, forKey: .`collapsed`)
         try container.encodeIfPresent(`memberIds`, forKey: .`memberIds`)
         try container.encodeIfPresent(`membersListed`, forKey: .`membersListed`)
@@ -20459,6 +20574,7 @@ public struct StoredNode: Codable, Sendable, Equatable {
         case `url` = "url"
         case `browserOwner` = "browserOwner"
         case `device` = "device"
+        case `deviceInside` = "deviceInside"
         case `collapsed` = "collapsed"
         case `memberIds` = "memberIds"
         case `membersListed` = "membersListed"
@@ -20525,6 +20641,70 @@ public enum StoredNodeTitleSource: RawRepresentable, Codable, Sendable, Equatabl
 }
 
 public struct StoredNodeDevice: Codable, Sendable, Equatable {
+    public let `platform`: DevicePlatform
+    public let `kind`: DeviceKind
+    public let `name`: String
+    public let `runtime`: String
+
+    public init(`platform`: DevicePlatform, `kind`: DeviceKind, `name`: String, `runtime`: String) {
+        self.`platform` = `platform`
+        self.`kind` = `kind`
+        self.`name` = `name`
+        self.`runtime` = `runtime`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `platform` = try container.decode(DevicePlatform.self, forKey: .`platform`)
+        `kind` = try container.decode(DeviceKind.self, forKey: .`kind`)
+        `name` = try container.decode(String.self, forKey: .`name`)
+        `runtime` = try container.decode(String.self, forKey: .`runtime`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`platform`, forKey: .`platform`)
+        try container.encode(`kind`, forKey: .`kind`)
+        try container.encode(`name`, forKey: .`name`)
+        try container.encode(`runtime`, forKey: .`runtime`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `platform` = "platform"
+        case `kind` = "kind"
+        case `name` = "name"
+        case `runtime` = "runtime"
+    }
+}
+
+public struct StoredNodeDeviceInside: Codable, Sendable, Equatable {
+    public let `environment`: String
+    public let `device`: StoredNodeDeviceInsideDevice
+
+    public init(`environment`: String, `device`: StoredNodeDeviceInsideDevice) {
+        self.`environment` = `environment`
+        self.`device` = `device`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `environment` = try container.decode(String.self, forKey: .`environment`)
+        `device` = try container.decode(StoredNodeDeviceInsideDevice.self, forKey: .`device`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`environment`, forKey: .`environment`)
+        try container.encode(`device`, forKey: .`device`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `environment` = "environment"
+        case `device` = "device"
+    }
+}
+
+public struct StoredNodeDeviceInsideDevice: Codable, Sendable, Equatable {
     public let `platform`: DevicePlatform
     public let `kind`: DeviceKind
     public let `name`: String
@@ -21790,9 +21970,10 @@ public struct StoredDeviceView: Codable, Sendable, Equatable {
     public let `createdBy`: String?
     public let `kind`: String
     public let `device`: StoredDeviceViewDevice
+    public let `deviceInside`: StoredDeviceViewDeviceInside?
     public let `iconImage`: StoredDeviceViewIconImage?
 
-    public init(`id`: String, `name`: String, `titleSource`: StoredDeviceViewTitleSource? = nil, `icon`: MachineIcon? = nil, `createdBy`: String? = nil, `kind`: String = "device", `device`: StoredDeviceViewDevice, `iconImage`: StoredDeviceViewIconImage? = nil) {
+    public init(`id`: String, `name`: String, `titleSource`: StoredDeviceViewTitleSource? = nil, `icon`: MachineIcon? = nil, `createdBy`: String? = nil, `kind`: String = "device", `device`: StoredDeviceViewDevice, `deviceInside`: StoredDeviceViewDeviceInside? = nil, `iconImage`: StoredDeviceViewIconImage? = nil) {
         self.`id` = `id`
         self.`name` = `name`
         self.`titleSource` = `titleSource`
@@ -21800,6 +21981,7 @@ public struct StoredDeviceView: Codable, Sendable, Equatable {
         self.`createdBy` = `createdBy`
         self.`kind` = `kind`
         self.`device` = `device`
+        self.`deviceInside` = `deviceInside`
         self.`iconImage` = `iconImage`
     }
 
@@ -21812,6 +21994,7 @@ public struct StoredDeviceView: Codable, Sendable, Equatable {
         `createdBy` = try container.decodeIfPresent(String.self, forKey: .`createdBy`)
         `kind` = try container.decode(String.self, forKey: .`kind`)
         `device` = try container.decode(StoredDeviceViewDevice.self, forKey: .`device`)
+        `deviceInside` = try container.decodeIfPresent(StoredDeviceViewDeviceInside.self, forKey: .`deviceInside`)
         `iconImage` = try container.decodeIfPresent(StoredDeviceViewIconImage.self, forKey: .`iconImage`)
     }
 
@@ -21824,6 +22007,7 @@ public struct StoredDeviceView: Codable, Sendable, Equatable {
         try container.encodeIfPresent(`createdBy`, forKey: .`createdBy`)
         try container.encode(`kind`, forKey: .`kind`)
         try container.encode(`device`, forKey: .`device`)
+        try container.encodeIfPresent(`deviceInside`, forKey: .`deviceInside`)
         try container.encodeIfPresent(`iconImage`, forKey: .`iconImage`)
     }
 
@@ -21835,6 +22019,7 @@ public struct StoredDeviceView: Codable, Sendable, Equatable {
         case `createdBy` = "createdBy"
         case `kind` = "kind"
         case `device` = "device"
+        case `deviceInside` = "deviceInside"
         case `iconImage` = "iconImage"
     }
 }
@@ -21872,6 +22057,70 @@ public enum StoredDeviceViewTitleSource: RawRepresentable, Codable, Sendable, Eq
 }
 
 public struct StoredDeviceViewDevice: Codable, Sendable, Equatable {
+    public let `platform`: DevicePlatform
+    public let `kind`: DeviceKind
+    public let `name`: String
+    public let `runtime`: String
+
+    public init(`platform`: DevicePlatform, `kind`: DeviceKind, `name`: String, `runtime`: String) {
+        self.`platform` = `platform`
+        self.`kind` = `kind`
+        self.`name` = `name`
+        self.`runtime` = `runtime`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `platform` = try container.decode(DevicePlatform.self, forKey: .`platform`)
+        `kind` = try container.decode(DeviceKind.self, forKey: .`kind`)
+        `name` = try container.decode(String.self, forKey: .`name`)
+        `runtime` = try container.decode(String.self, forKey: .`runtime`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`platform`, forKey: .`platform`)
+        try container.encode(`kind`, forKey: .`kind`)
+        try container.encode(`name`, forKey: .`name`)
+        try container.encode(`runtime`, forKey: .`runtime`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `platform` = "platform"
+        case `kind` = "kind"
+        case `name` = "name"
+        case `runtime` = "runtime"
+    }
+}
+
+public struct StoredDeviceViewDeviceInside: Codable, Sendable, Equatable {
+    public let `environment`: String
+    public let `device`: StoredDeviceViewDeviceInsideDevice
+
+    public init(`environment`: String, `device`: StoredDeviceViewDeviceInsideDevice) {
+        self.`environment` = `environment`
+        self.`device` = `device`
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        `environment` = try container.decode(String.self, forKey: .`environment`)
+        `device` = try container.decode(StoredDeviceViewDeviceInsideDevice.self, forKey: .`device`)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(`environment`, forKey: .`environment`)
+        try container.encode(`device`, forKey: .`device`)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case `environment` = "environment"
+        case `device` = "device"
+    }
+}
+
+public struct StoredDeviceViewDeviceInsideDevice: Codable, Sendable, Equatable {
     public let `platform`: DevicePlatform
     public let `kind`: DeviceKind
     public let `name`: String

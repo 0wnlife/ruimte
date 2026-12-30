@@ -286,7 +286,7 @@ describe('AndroidBackend', () => {
             launch: (_emulator, arguments_) => {
                 launches.push(arguments_);
                 adb.devices += 'emulator-5556 offline\n';
-                return { exited: new Promise<number>(() => undefined), output: () => '' };
+                return { exited: new Promise<number>(() => undefined), output: () => '', release: () => undefined };
             }
         });
 
@@ -296,6 +296,35 @@ describe('AndroidBackend', () => {
         expect(device).toMatchObject({ deviceId: 'Tablet_API_34', state: 'transitioning' });
     });
 
+    test('an emulator that went after it started reads as stopped and starts again', async () => {
+        const adb = new FakeAdb();
+        const before = adb.devices;
+        let launches = 0;
+        let released = 0;
+        const backend = backendWith(adb, {
+            launch: () => {
+                launches += 1;
+                adb.devices = `${before}emulator-5556 offline\n`;
+                // Its end is never told, as one inside an environment that stopped after nobody looked any longer.
+                return {
+                    exited: new Promise<number>(() => undefined),
+                    output: () => '',
+                    release: () => {
+                        released += 1;
+                    }
+                };
+            }
+        });
+
+        await backend.boot('Tablet_API_34');
+        expect(released).toBe(1);
+        adb.devices = before;
+
+        expect((await backend.list()).find((device) => device.deviceId === 'Tablet_API_34')?.state).toBe('shutdown');
+        expect((await backend.boot('Tablet_API_34')).state).toBe('transitioning');
+        expect(launches).toBe(2);
+    });
+
     test('starts one emulator for two people who start it at once', async () => {
         const adb = new FakeAdb();
         const launches: string[][] = [];
@@ -303,7 +332,7 @@ describe('AndroidBackend', () => {
             launch: (_emulator, arguments_) => {
                 launches.push(arguments_);
 
-                return { exited: new Promise<number>(() => undefined), output: () => '' };
+                return { exited: new Promise<number>(() => undefined), output: () => '', release: () => undefined };
             }
         });
 
@@ -319,7 +348,8 @@ describe('AndroidBackend', () => {
             exited: new Promise<number>((resolve) => {
                 exit = resolve;
             }),
-            output: () => 'INFO | starting\nERROR | x86_64 emulation currently requires hardware acceleration!\n'
+            output: () => 'INFO | starting\nERROR | x86_64 emulation currently requires hardware acceleration!\n',
+            release: () => undefined
         };
         const backend = backendWith(new FakeAdb(), {
             launch: () => {
@@ -534,7 +564,7 @@ describe('AndroidBackend', () => {
             },
             launch: (_emulator, arguments_) => {
                 order.push(arguments_.join(' '));
-                return { exited: new Promise<number>(() => undefined), output: () => '' };
+                return { exited: new Promise<number>(() => undefined), output: () => '', release: () => undefined };
             }
         });
         await backend.list();
