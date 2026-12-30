@@ -4,9 +4,9 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { CodedError } from '@adecore/agents';
 import { FS_READ_MAX_TEXT_BYTES, type FsCreatePayload, type FsCreateResult } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
+import { withCreateParent } from '../disk/create-parent.ts';
 import { mtimeOf } from '../disk/mtime.ts';
 import { realOrNull } from '../disk/real-path.ts';
-import { withCreateParent } from './create-parent.ts';
 import { assertOpenGround, inTurnOfFile, realRoots, rootOf, type WriteBoundary } from './write.ts';
 
 type CreateErrorCode = 'bad-path' | 'exists' | 'not-a-directory' | 'too-large' | 'not-writable';

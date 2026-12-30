@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProjectContent } from '@ruimte/contracts';
@@ -40,6 +40,46 @@ describe('checkDevicePath', () => {
     test('takes a bundle whose links stay inside and refuses one with a link out of the project', async () => {
         expect(await checkDevicePath(project, 'Good.app', noWorktrees)).toBe(join(project, 'Good.app'));
         await expect(checkDevicePath(project, 'Leaky.app', noWorktrees)).rejects.toMatchObject({ code: 'device-path-refused' });
+    });
+});
+
+describe('readPromptFile', () => {
+    let root: string;
+    let project: string;
+    let worktree: string;
+
+    beforeEach(async () => {
+        root = await realpath(await mkdtemp(join(tmpdir(), 'ruimte-prompt-file-')));
+        project = join(root, 'project');
+        worktree = join(root, 'worktree');
+        await mkdir(project);
+        await mkdir(join(worktree, 'notes'), { recursive: true });
+        await mkdir(join(root, 'outside'));
+        await writeFile(join(worktree, 'notes', 'prompt.md'), 'do this');
+        await writeFile(join(root, 'outside', 'prompt.md'), 'secret');
+    });
+
+    afterEach(async () => {
+        await rm(root, { recursive: true, force: true });
+    });
+
+    test('reads a file of a worktree, also through a link that stays inside', async () => {
+        await symlink(join(worktree, 'notes', 'prompt.md'), join(worktree, 'alias.md'));
+
+        expect(await readPromptFile(project, join(worktree, 'notes', 'prompt.md'), async () => [worktree])).toBe('do this');
+        expect(await readPromptFile(project, join(worktree, 'alias.md'), async () => [worktree])).toBe('do this');
+    });
+
+    test('gives nothing of a file that a link put in the way of the one that passed', async () => {
+        // The worktrees are asked for once the file was found, so the link comes between the check and the read.
+        const swapping = async (): Promise<string[]> => {
+            await rename(join(worktree, 'notes'), join(worktree, 'was-notes'));
+            await symlink(join(root, 'outside'), join(worktree, 'notes'), 'junction');
+
+            return [worktree];
+        };
+
+        await expect(readPromptFile(project, join(worktree, 'notes', 'prompt.md'), swapping)).rejects.toMatchObject({ code: 'bad-prompt-file' });
     });
 });
 

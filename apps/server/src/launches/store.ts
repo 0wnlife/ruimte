@@ -21,13 +21,17 @@ import {
     type LaunchConfigOverlay,
     type LaunchFileEntry,
     type LaunchHeld,
+    type LaunchStatus,
     type LaunchesDocument,
     type LaunchSuggestion,
     type LaunchesPrivateFile,
     type LaunchesSharedFile
 } from '@ruimte/contracts';
 import { ClientSinks } from '../client-sinks.ts';
+import { isUnanswered } from '../disk/fs-error.ts';
+import { projectKey, type PlaceKey } from '../disk/place-key.ts';
 import { toPosix } from '../disk/posix-path.ts';
+import { UnknownEnvironment, type ProjectEnvironment } from '../disk/project-environment.ts';
 import { errorText } from '../error-text.ts';
 import { cachedRepos, counterpartOf } from '../git/machine.ts';
 import { type WorktreePlace } from '../git/worktree-place.ts';
@@ -51,8 +55,9 @@ import {
     type TwoSidedFile
 } from '../projects/project-files.ts';
 import type { ProjectWriteIO } from '../projects/project-write.ts';
+import type { ApprovalPlace } from '../sessions/command-approvals.ts';
 import type { SessionSink } from '../wire.ts';
-import { detectLaunches } from './detect.ts';
+import { detectLaunches, type DescribedPlace } from './detect.ts';
 
 const LAUNCHES_FILE = 'launches.json';
 const PENDING_FILE = 'pending-launches.json';
@@ -66,9 +71,37 @@ type LaunchErrorCode =
     | 'launch-closed'
     | 'launch-stuck'
     | 'launch-not-a-task'
-    | 'launch-changed';
+    | 'launch-changed'
+    | 'launch-timeout'
+    | 'environment-not-ready';
 
 export class LaunchError extends CodedError<LaunchErrorCode> {}
+
+// How a launch, a check on a path and a file inside each say that the environment is not there.
+const ENVIRONMENT_AWAY: ReadonlySet<string> = new Set(['environment-not-ready', 'not-ready', 'ended']);
+
+/* Whether this only says that the environment of the project is not ready, so the same question may have an answer later. */
+export function waitsForEnvironment(e: unknown): boolean {
+    return e instanceof CodedError && ENVIRONMENT_AWAY.has(e.code);
+}
+
+/*
+ * Whether a run that failed ended because its environment did, which says nothing about its task. `ask` is a question about
+ * the project that only its environment can answer.
+ */
+export async function endedWithEnvironment({ exitCode, stopped }: Pick<LaunchStatus, 'exitCode' | 'stopped'>, ask: () => Promise<unknown>): Promise<boolean> {
+    if (stopped || exitCode === null || exitCode === 0) {
+        return false;
+    }
+
+    try {
+        await ask();
+
+        return false;
+    } catch (e) {
+        return waitsForEnvironment(e);
+    }
+}
 
 /* What the store needs of the projects: where a project lives on this machine. */
 interface LaunchProjects {
@@ -76,12 +109,16 @@ interface LaunchProjects {
     folderOf(projectId: string): string | null;
     /* The worktrees of the repository the folder is in, which a launch may run in as an agent's cwd may. */
     worktreePaths(folder: string): Promise<string[]>;
+    /* The environment a project belongs to, ready or not, which every approval counts for (`Environments.environmentOf`); null is the machine. */
+    environmentOf(projectId: string): ProjectEnvironment;
+    /* Where the project's own files are read and its launches run. Refused with `environment-not-ready` while nobody can read them there. */
+    describedIn(projectId: string): Promise<DescribedPlace>;
 }
 
 /* What the store needs of the approvals: `CommandApprovals`, keyed on a launch instead of a node. */
 interface LaunchApprovals {
-    has(folder: string, nodeId: string, command: string): boolean;
-    approve(folder: string, nodeId: string, command: string): Promise<void>;
+    has(place: ApprovalPlace, nodeId: string, command: string): boolean;
+    approve(place: ApprovalPlace, nodeId: string, command: string): Promise<void>;
 }
 
 /* What the store tells the secrets: which of them the launches still refer to, after a person's save. */
@@ -101,6 +138,8 @@ export interface WorktreeTaskChoices {
 export interface AgentSaveOptions {
     /* Only for an agent of this machine in Full access, which the action judges. */
     approve?: boolean;
+    /* The environment that agent runs in, null for the machine: its save approves nothing for another place. Absent checks nothing. */
+    ranIn?: string | null;
     /* The launch as the agent read it, null for a new one; absent checks nothing, for a caller that read nothing. */
     expected?: LaunchConfigEntry | null;
 }
@@ -108,12 +147,13 @@ export interface AgentSaveOptions {
 /*
  * What an agent's save came to: `saved` when this save approved the launch, `kept` when it was approved and the save did
  * not change what it runs, `held` when it waits on a person. `held` says why only for a save that could have approved:
- * the launch waited on a person before this save (`outside`), or it is a group with a launch that waits (`group`).
+ * the launch waited on a person before this save (`outside`), it is a group with a launch that waits (`group`), or the
+ * agent runs somewhere else than the project does by now (`elsewhere`).
  */
 export interface AgentSave {
     rev: number;
     approval: 'saved' | 'kept' | 'held';
-    held: 'outside' | 'group' | null;
+    held: 'outside' | 'group' | 'elsewhere' | null;
     worktrees: boolean;
 }
 
@@ -137,6 +177,8 @@ export interface ResolvedLaunch {
     env: Record<string, string>;
     url: string | null;
     port: number | null;
+    /* The environment it runs in, null for the machine. An approval counts for that one alone. */
+    environment: ProjectEnvironment;
     /* Approved for where it runs: the project folder, or the project's worktrees when `worktree` names one. */
     approved: boolean;
     /* The worktree it runs in, or the folder of a worktree set; absent where its own folder says. */
@@ -145,6 +187,8 @@ export interface ResolvedLaunch {
 
 interface LoadedLaunches {
     folder: string;
+    // What the clients were last told the approvals for.
+    environment: ProjectEnvironment;
     rev: number;
     // The exact text last read or written, so the watcher tells our own write from someone else's.
     sharedText: string;
@@ -193,12 +237,12 @@ function isEmptyOverlay(overlay: LaunchConfigOverlay | undefined): boolean {
     );
 }
 
-function approvalKeyOf(launchId: string): string {
-    return `launch:${launchId}`;
+function approvalKeyOf({ launch }: Pick<ResolvedLaunch, 'launch'>): string {
+    return `launch:${launch.id}`;
 }
 
-function worktreesKeyOf(launchId: string): string {
-    return `launch-worktrees:${launchId}`;
+function worktreesKeyOf({ launch }: Pick<ResolvedLaunch, 'launch'>): string {
+    return `launch-worktrees:${launch.id}`;
 }
 
 /*
@@ -281,8 +325,11 @@ export function launchHeldOf(resolved: ResolvedLaunch, port: WorktreePort | null
 }
 
 /* A short fingerprint of everything a launch's approval covers, for an id that has to name exactly what was listed. */
-export function launchDigest(resolved: Pick<ResolvedLaunch, 'command' | 'cwd' | 'env'>): string {
-    return createHash('sha256').update(digestOf(resolved)).digest('hex').slice(0, 32);
+export function launchDigest(resolved: Pick<ResolvedLaunch, 'command' | 'cwd' | 'env' | 'environment'>): string {
+    const { environment } = resolved;
+    const digest = environment === null ? digestOf(resolved) : JSON.stringify([environment, digestOf(resolved)]);
+
+    return createHash('sha256').update(digest).digest('hex').slice(0, 32);
 }
 
 /*
@@ -345,13 +392,16 @@ export class LaunchStore {
             if (await this.takeBeforeWrite(projectId, state)) {
                 throw new LaunchError('rev-conflict', `The launches changed on disk; they are now at rev ${state.rev}`);
             }
-            const before = new Map(this.resolvedAll(projectId, state).map((resolved) => [resolved.launch.id, digestOf(resolved)]));
+            const environment = this.environmentOf(projectId);
+            const before = new Map(this.resolvedAll(projectId, state, environment).map((resolved) => [resolved.launch.id, digestOf(resolved)]));
             await this.writeEntries(state, launches);
 
-            const after = this.resolvedAll(projectId, state);
-            for (const resolved of after) {
+            const after = this.resolvedAll(projectId, state, environment);
+            // Nothing to approve it for while nobody can tell where the project runs, so it waits on a person as an imported one does.
+            const approvable = environment instanceof UnknownEnvironment ? [] : after;
+            for (const resolved of approvable) {
                 if (resolved.launch.kind !== 'group' && !imported.includes(resolved.launch.id) && before.get(resolved.launch.id) !== digestOf(resolved)) {
-                    await this.approvals.approve(state.folder, approvalKeyOf(resolved.launch.id), digestOf(resolved));
+                    await this.approveOwn(resolved);
                 }
             }
             // A person removing a secret's variable, or its launch, removes the secret too.
@@ -388,7 +438,11 @@ export class LaunchStore {
                 );
             }
 
-            const before = existing === undefined ? null : this.resolvedOne(projectId, state, launch.id);
+            // One place for the whole save, since a person may move the project while the files are written.
+            const environment = this.environmentOf(projectId);
+            const isKnown = !(environment instanceof UnknownEnvironment);
+            const mayApprove = isKnown && options.approve === true && (options.ranIn === undefined || options.ranIn === environment);
+            const before = existing === undefined ? null : this.resolvedOne(projectId, state, launch.id, environment);
 
             const entry: LaunchConfigEntry =
                 existing === undefined
@@ -397,7 +451,7 @@ export class LaunchStore {
 
             await this.writeEntries(state, existing === undefined ? [...entries, entry] : entries.with(index, entry));
 
-            const after = this.resolvedOne(projectId, state, launch.id);
+            const after = this.resolvedOne(projectId, state, launch.id, environment);
             let approval: AgentSave['approval'] = 'held';
             let held: AgentSave['held'] = null;
             let worktrees = false;
@@ -407,14 +461,14 @@ export class LaunchStore {
                 held = approval === 'held' ? 'group' : null;
             } else if (before !== null && before.approved && digestOf(before) === digestOf(after)) {
                 approval = 'kept';
-            } else if (options.approve === true && (before === null || before.approved)) {
-                await this.approvals.approve(state.folder, approvalKeyOf(launch.id), digestOf(after));
+            } else if (mayApprove && (before === null || before.approved)) {
+                await this.approveOwn(after);
                 approval = 'saved';
             } else if (options.approve === true) {
-                held = 'outside';
+                held = mayApprove ? 'outside' : 'elsewhere';
             }
 
-            if (options.approve === true && before !== null) {
+            if (mayApprove && before !== null) {
                 worktrees = await this.approveChosenForWorktrees(projectId, before, after);
             }
 
@@ -438,19 +492,24 @@ export class LaunchStore {
         const was = worktreesDigestOf(before);
         const now = worktreesDigestOf(after);
 
-        if (was === null || now === null || was === now || !this.approvals.has(before.folder, worktreesKeyOf(after.launch.id), was)) {
+        if (was === null || now === null || was === now || !this.approvals.has(before, worktreesKeyOf(before), was)) {
             return false;
         }
 
-        await this.approvals.approve(after.folder, worktreesKeyOf(after.launch.id), now);
+        await this.approvals.approve(after, worktreesKeyOf(after), now);
 
         return true;
     }
 
     /* Writes the whole list in the files it says, against the state as loaded, after the same checks for every save. */
     private async writeEntries(state: LoadedLaunches, launches: readonly LaunchConfigEntry[]): Promise<void> {
-        const worktrees = await this.projects.worktreePaths(state.folder).catch(() => []);
-        const problem = problemIn(state.folder, worktrees, launches);
+        let unread = '';
+        const worktrees = await this.projects.worktreePaths(state.folder).catch((e: unknown) => {
+            unread = `. The worktrees of the project cannot be read now: ${errorText(e)}`;
+
+            return [];
+        });
+        const problem = problemIn(state.folder, worktrees, launches, unread);
         if (problem) {
             throw new LaunchError('launches-invalid', problem);
         }
@@ -522,7 +581,7 @@ export class LaunchStore {
     /* Finishes a save that was cut off between its two files. */
     private async recover(folder: string): Promise<void> {
         try {
-            await recoverPaired(pendingPathIn(folder), { root: folder, paths: Object.values(sidePathsIn(folder, LAUNCHES_FILE)) }, this.io);
+            await recoverPaired(pendingPathIn(folder), { root: folder, paths: Object.values(sidePathsIn(folder, LAUNCHES_FILE)) });
         } catch (e) {
             if (e instanceof PairedWriteStuck) {
                 throw new LaunchError('launches-invalid', e.message);
@@ -531,8 +590,8 @@ export class LaunchStore {
         }
     }
 
-    private resolvedOne(projectId: string, state: LoadedLaunches, launchId: string): ResolvedLaunch {
-        const found = this.resolvedAll(projectId, state).find((resolved) => resolved.launch.id === launchId);
+    private resolvedOne(projectId: string, state: LoadedLaunches, launchId: string, environment = this.environmentOf(projectId)): ResolvedLaunch {
+        const found = this.resolvedAll(projectId, state, environment).find((resolved) => resolved.launch.id === launchId);
 
         if (!found) {
             throw new LaunchError('launch-not-found', `This project has no launch ${launchId}`);
@@ -569,7 +628,7 @@ export class LaunchStore {
             }
             await this.write(state, { own, order: state.order, overlays });
             if (wasApproved) {
-                await this.approvals.approve(state.folder, approvalKeyOf(launchId), digestOf(this.resolvedOne(projectId, state, launchId)));
+                await this.approveOwn(this.resolvedOne(projectId, state, launchId, current.environment));
             }
             this.emitChanged(projectId, state);
         });
@@ -609,7 +668,7 @@ export class LaunchStore {
 
             for (const resolved of selected.filter((entry) => !entry.approved)) {
                 if (resolved.worktree === undefined) {
-                    await this.approvals.approve(state.folder, approvalKeyOf(resolved.launch.id), digestOf(resolved));
+                    await this.approveOwn(resolved);
                 } else {
                     await this.approveForWorktrees(own.find((entry) => entry.launch.id === resolved.launch.id)!);
                 }
@@ -642,19 +701,24 @@ export class LaunchStore {
         });
     }
 
+    /* A yes to the launch as it runs in the project folder, there and in the environment it was resolved for. */
+    private approveOwn(own: ResolvedLaunch): Promise<void> {
+        return this.approvals.approve(own, approvalKeyOf(own), digestOf(own));
+    }
+
     /* `own` is the launch as it stands in the project folder, which the approval for worktrees is relative to. */
     private async approveForWorktrees(own: ResolvedLaunch): Promise<void> {
         const digest = worktreesDigestOf(own);
 
-        if (digest !== null && !this.approvals.has(own.folder, worktreesKeyOf(own.launch.id), digest)) {
-            await this.approvals.approve(own.folder, worktreesKeyOf(own.launch.id), digest);
+        if (digest !== null && !this.approvals.has(own, worktreesKeyOf(own), digest)) {
+            await this.approvals.approve(own, worktreesKeyOf(own), digest);
         }
     }
 
     private approvedForWorktrees(own: ResolvedLaunch): boolean {
         const digest = worktreesDigestOf(own);
 
-        return own.launch.kind !== 'group' && digest !== null && this.approvals.has(own.folder, worktreesKeyOf(own.launch.id), digest);
+        return own.launch.kind !== 'group' && digest !== null && this.approvals.has(own, worktreesKeyOf(own), digest);
     }
 
     /*
@@ -694,7 +758,8 @@ export class LaunchStore {
             const state = await this.load(projectId);
 
             if (launchId !== null) {
-                await this.approvals.approve(state.folder, worktreesKeyOf(launchId), worktreesDigestIn(this.resolvedOne(projectId, state, launchId)));
+                const resolved = this.resolvedOne(projectId, state, launchId);
+                await this.approvals.approve(resolved, worktreesKeyOf(resolved), worktreesDigestIn(resolved));
             }
 
             await choices.choose(projectId, launchId);
@@ -711,7 +776,7 @@ export class LaunchStore {
             return {
                 ...resolved,
                 cwd: join(worktreeFolder, relative(state.folder, resolved.cwd)),
-                approved: this.approvals.has(state.folder, worktreesKeyOf(launchId), digest)
+                approved: this.approvals.has(resolved, worktreesKeyOf(resolved), digest)
             };
         });
     }
@@ -727,12 +792,22 @@ export class LaunchStore {
         if (folder === null) {
             throw new LaunchError('project-not-found', `No project ${projectId} on this machine`);
         }
+        const place = await this.projects.describedIn(projectId);
         const { repos } = await cachedRepos(folder).catch(() => ({ repos: [] }));
-        return detectLaunches(
-            folder,
-            repos.map((repo) => repo.path),
-            { sources }
-        );
+        try {
+            return await detectLaunches(
+                folder,
+                repos.map((repo) => repo.path),
+                place,
+                sources
+            );
+        } catch (e) {
+            // Half a list would read as the whole one.
+            if (isUnanswered(e)) {
+                throw new LaunchError('environment-not-ready', errorText(e));
+            }
+            throw e;
+        }
     }
 
     resolve(projectId: string, launchId: string): Promise<ResolvedLaunch> {
@@ -750,7 +825,21 @@ export class LaunchStore {
         }
     }
 
-    private resolvedAll(projectId: string, state: LoadedLaunches): ResolvedLaunch[] {
+    /* The environment the launches of a project belong to now; null is the machine. */
+    environmentOf(projectId: string): ProjectEnvironment {
+        return this.projects.environmentOf(projectId);
+    }
+
+    /* The place of a project may be another one now, where other approvals count, so who shows them hears it. */
+    placeMoved(key: PlaceKey): void {
+        for (const [projectId, state] of this.loaded) {
+            if (projectKey(projectId) === key && state.environment !== this.environmentOf(projectId)) {
+                this.emitChanged(projectId, state);
+            }
+        }
+    }
+
+    private resolvedAll(projectId: string, state: LoadedLaunches, environment = this.environmentOf(projectId)): ResolvedLaunch[] {
         const sharedIds = new Set(launchesOf(state.shared).map((launch) => launch.id));
         return ordered(state).map((launch) => {
             const shared = sharedIds.has(launch.id);
@@ -766,16 +855,17 @@ export class LaunchStore {
                 cwd,
                 command,
                 env,
+                environment,
                 ...addressOf(launch, env)
             };
-            return { ...resolved, approved: launch.kind !== 'group' && this.approvals.has(state.folder, approvalKeyOf(launch.id), digestOf(resolved)) };
+            return { ...resolved, approved: launch.kind !== 'group' && this.approvals.has(resolved, approvalKeyOf(resolved), digestOf(resolved)) };
         });
     }
 
     private documentOf(projectId: string, state: LoadedLaunches): LaunchesDocument {
         const resolved = this.resolvedAll(projectId, state);
-        const afterSettle = this.worktreeTaskOf(this.afterSettle, projectId, state.folder, resolved);
-        const beforeStart = this.worktreeTaskOf(this.beforeStart, projectId, state.folder, resolved);
+        const afterSettle = this.worktreeTaskOf(this.afterSettle, projectId, resolved);
+        const beforeStart = this.worktreeTaskOf(this.beforeStart, projectId, resolved);
         const forWorktrees = resolved.map((entry) => ({ ...entry, approved: this.approvedForWorktrees(entry) }));
         const worktrees = forWorktrees.filter((entry) => startsApproved(entry, forWorktrees)).map((entry) => entry.launch.id);
 
@@ -796,7 +886,6 @@ export class LaunchStore {
     private worktreeTaskOf(
         choices: WorktreeTaskChoices | null,
         projectId: string,
-        folder: string,
         resolved: readonly ResolvedLaunch[]
     ): { launchId: string; approved: boolean } | null {
         const launchId = choices?.choiceOf(projectId)?.launchId;
@@ -807,12 +896,13 @@ export class LaunchStore {
         }
 
         const digest = worktreesDigestOf(chosen);
-        const approved = chosen.launch.kind === 'task' && digest !== null && this.approvals.has(folder, worktreesKeyOf(chosen.launch.id), digest);
+        const approved = chosen.launch.kind === 'task' && digest !== null && this.approvals.has(chosen, worktreesKeyOf(chosen), digest);
 
         return { launchId: chosen.launch.id, approved };
     }
 
     private emitChanged(projectId: string, state: LoadedLaunches): void {
+        state.environment = this.environmentOf(projectId);
         this.sinks.emit({ event: 'launches.changed', payload: { projectId, document: this.documentOf(projectId, state) } });
     }
 
@@ -827,6 +917,7 @@ export class LaunchStore {
         }
         const state: LoadedLaunches = {
             folder,
+            environment: this.environmentOf(projectId),
             rev: 0,
             sharedText: '',
             privateText: '',
@@ -942,9 +1033,10 @@ function ordered(state: LoadedLaunches): LaunchConfig[] {
 
 /*
  * The first rule a list of launches breaks, or null. A folder is held to the project here as far as
- * the words go; the start holds it to the real path again, since a symlink can move in between.
+ * the words go; the start holds it to the real path again, since a symlink can move in between. `unread` ends what is
+ * said of a folder outside the project when its worktrees could not be read, since it may be in one.
  */
-function problemIn(folder: string, worktrees: readonly string[], launches: readonly LaunchConfigEntry[]): string | null {
+function problemIn(folder: string, worktrees: readonly string[], launches: readonly LaunchConfigEntry[], unread = ''): string | null {
     const ids = new Set<string>();
     for (const launch of launches) {
         if (ids.has(launch.id)) {
@@ -978,7 +1070,7 @@ function problemIn(folder: string, worktrees: readonly string[], launches: reado
             }
             const path = launchCwdOf(folder, { cwd });
             if (!isWithin(folder, path) && !worktrees.some((root) => isWithin(root, path))) {
-                return `The folder of "${launch.name}" is outside the project: ${path}`;
+                return `The folder of "${launch.name}" is outside the project: ${path}${unread}`;
             }
         }
         if (launch.shared && launch.cwd !== undefined && isAbsolute(launch.cwd)) {

@@ -1,8 +1,9 @@
-import { lstat, mkdir } from 'node:fs/promises';
-import { dirname, join, relative, sep } from 'node:path';
+import { dirname } from 'node:path';
 import { isBelow } from '@adecore/utils/path';
 import { z } from 'zod';
-import { PROJECT_WRITE_IO, textAt, writeChangedFiles, type ProjectWriteIO } from './project-write.ts';
+import { heldFiles, isLinkInTheWay } from './held-files.ts';
+import { makeOwnFolder, readOwnText } from './own-files.ts';
+import { PROJECT_WRITE_IO, writeChangedFiles, type ProjectWriteIO } from './project-write.ts';
 
 const IntentSchema = z.object({
     version: z.literal(1),
@@ -27,45 +28,33 @@ interface PairedWriteTargets {
     readonly paths: readonly string[];
 }
 
-async function checkTargets(intentPath: string, targets: PairedWriteTargets): Promise<void> {
-    for (const path of [intentPath, ...targets.paths]) {
+/* The files of a recovery, read and written only through folders held open, so a link that appears meanwhile leads nowhere. */
+function recoveryFiles(intentPath: string, targets: PairedWriteTargets): Pick<ReturnType<typeof heldFiles>, 'read' | 'write' | 'remove'> {
+    const held = heldFiles(targets.root);
+
+    const at = async <T>(path: string, work: () => Promise<T>): Promise<T> => {
         if (!isBelow(targets.root, path)) {
             throw new PairedWriteStuck(`The recovery destination ${path} is outside its storage folder`);
         }
 
-        let current = targets.root;
-
-        for (const part of relative(targets.root, path).split(sep)) {
-            current = join(current, part);
-            const entry = await lstat(current).catch((error: NodeJS.ErrnoException) => {
-                if (error.code === 'ENOENT') {
-                    return null;
-                }
-
-                throw error;
-            });
-
-            if (entry?.isSymbolicLink()) {
+        try {
+            return await work();
+        } catch (e) {
+            if (isLinkInTheWay(e)) {
                 throw new PairedWriteStuck(
                     `The recovery destination ${path} passes through a symbolic link. Delete ${intentPath} to keep the files as they are now.`
                 );
             }
-        }
-    }
-}
 
-async function apply(intentPath: string, files: readonly PairedFile[], io: ProjectWriteIO): Promise<void> {
-    await writeChangedFiles(files, io);
-    await io.remove(intentPath);
-}
-
-async function moved(files: readonly PairedFile[], accepts: (current: string | null, file: PairedFile) => boolean): Promise<PairedFile | null> {
-    for (const file of files) {
-        if (!accepts(await textAt(file.path), file)) {
-            return file;
+            throw e;
         }
-    }
-    return null;
+    };
+
+    return {
+        read: (path) => at(path, () => held.read(path)),
+        write: (path, text) => at(path, () => held.write(path, text)),
+        remove: (path) => at(path, () => held.remove(path))
+    };
 }
 
 /*
@@ -74,23 +63,29 @@ async function moved(files: readonly PairedFile[], accepts: (current: string | n
  * order given, so the one that carries a revision goes last.
  */
 export async function writePaired(intentPath: string, files: readonly PairedFile[], io: ProjectWriteIO = PROJECT_WRITE_IO): Promise<void> {
-    await mkdir(dirname(intentPath), { recursive: true });
+    await makeOwnFolder(dirname(intentPath));
     await io.write(intentPath, JSON.stringify({ version: 1, files }), 0o600, { durable: true });
-    if ((await moved(files, (current, file) => current === file.before)) !== null) {
-        await io.remove(intentPath);
-        throw new PairedWriteRaced('The files changed while you saved. Nothing was saved');
+    for (const file of files) {
+        if ((await readOwnText(file.path)) !== file.before) {
+            await io.remove(intentPath);
+            throw new PairedWriteRaced('The files changed while you saved. Nothing was saved');
+        }
     }
-    await apply(intentPath, files, io);
+    await writeChangedFiles(files, io);
+    await io.remove(intentPath);
 }
 
 /* Finishes an interrupted `writePaired`, unless a file was edited since; then it says which intent to delete. */
-export async function recoverPaired(intentPath: string, targets: PairedWriteTargets, io: ProjectWriteIO = PROJECT_WRITE_IO): Promise<'none' | 'recovered'> {
-    const text = await textAt(intentPath);
+export async function recoverPaired(intentPath: string, targets: PairedWriteTargets): Promise<'none' | 'recovered'> {
+    // By its name alone, so a folder a person linked elsewhere stands in the way of nothing without a save to finish.
+    if ((await readOwnText(intentPath)) === null) {
+        return 'none';
+    }
+    const held = recoveryFiles(intentPath, targets);
+    const text = await held.read(intentPath);
     if (text === null) {
         return 'none';
     }
-    // Only a recovery writes, so a folder a person linked elsewhere stands in the way of nothing else.
-    await checkTargets(intentPath, targets);
     const { files } = IntentSchema.parse(JSON.parse(text));
     const paths = new Set(files.map((file) => file.path));
 
@@ -98,10 +93,19 @@ export async function recoverPaired(intentPath: string, targets: PairedWriteTarg
         throw new PairedWriteStuck(`The interrupted save contains an unexpected destination. Delete ${intentPath} to keep the files as they are now.`);
     }
 
-    const edited = await moved(files, (current, file) => current === file.before || current === file.after);
-    if (edited !== null) {
-        throw new PairedWriteStuck(`${edited.path} changed since an interrupted save started. Delete ${intentPath} to keep the files as they are now.`);
+    const unwritten: { path: string; after: string }[] = [];
+    for (const { path, before, after } of files) {
+        const current = await held.read(path);
+        if (current !== before && current !== after) {
+            throw new PairedWriteStuck(`${path} changed since an interrupted save started. Delete ${intentPath} to keep the files as they are now.`);
+        }
+        if (after !== null && current !== after) {
+            unwritten.push({ path, after });
+        }
     }
-    await apply(intentPath, files, io);
+    for (const { path, after } of unwritten) {
+        await held.write(path, after);
+    }
+    await held.remove(intentPath);
     return 'recovered';
 }

@@ -1,7 +1,7 @@
 import { chatOpener, limitResumeAt, type ChatCore, type LostWork } from '@adecore/agents/chat';
 import {
     deliverMessageHandler,
-    OutboxWorker,
+    type OutboxWorker,
     oweResume,
     resumeRunHandler,
     resumeRunParked,
@@ -24,11 +24,15 @@ import { OUTBOX_KIND_NAMES, outboxRetries } from '../outbox/kinds/index.ts';
 import type { OutboxStore, OutboxWork } from '../outbox/outbox.ts';
 import { startAgentHandler } from '../outbox/start-agent.ts';
 import { wireSummaries, type SummaryWiring } from '../outbox/summary.ts';
+import { TurnWorker } from '../outbox/turn-worker.ts';
 import { placesOf } from '../projects/project-index.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
+import type { Routines } from '../routines/routines.ts';
 import type { SessionManager } from '../sessions/manager.ts';
 import { wireTasks, type TaskWiring } from '../tasks/wiring.ts';
+import { endRunProcess } from './routines.ts';
 import type { WiringObservers } from './seams.ts';
+import { nodeOpener, UnattendedTurns } from './unattended-turns.ts';
 
 interface OutboxLinkOptions {
     outbox: OutboxStore;
@@ -44,14 +48,14 @@ interface OutboxLinkOptions {
  * adds its own where it is wired (`worker.handle`), and the worker refuses to start without all.
  */
 export class OutboxLink {
-    readonly worker: OutboxWorker<OutboxWork>;
+    readonly worker: TurnWorker;
     readonly onInterruptedRun: ReturnType<typeof oweResume>;
     private readonly observers: Pick<WiringObservers, 'enqueued'>;
     private readonly outbox: OutboxStore;
     private readonly projectOf: (chatId: string) => string | null;
 
     constructor(options: OutboxLinkOptions) {
-        this.worker = new OutboxWorker({
+        this.worker = new TurnWorker({
             store: options.outbox,
             kinds: OUTBOX_KIND_NAMES,
             retries: outboxRetries(),
@@ -141,6 +145,8 @@ interface OutboxWiringDeps {
     observers: Pick<WiringObservers, 'dropped' | 'failed' | 'log'>;
     /* Refuses a directory an agent node may not start in, the same check the managers make. */
     checkCwd(nodeId: string, cwd: string): Promise<void>;
+    /* Where a chat that works for a routine may run, wired after the outbox. */
+    routines(): Routines;
     /* The machine's switch for taking a limited chat up again on a clock. */
     resumeAtReset(): boolean;
     /*
@@ -163,6 +169,7 @@ interface OutboxWiring {
     endChildren: EndChildrenWiring;
     summaries: SummaryWiring;
     unlessClosed: UnlessClosed;
+    turns: UnattendedTurns;
 }
 
 /*
@@ -238,6 +245,7 @@ export function wireOutbox(deps: OutboxWiringDeps): OutboxWiring {
     });
 
     // A peer and a routine start in a project under Recent, and nobody comes to open it for them.
+    const openerOfNode = nodeOpener(lineage, projects.hiddenAgents);
     const workOfPeerOrRoutine = (nodeId: string): boolean => {
         const seen = new Set<string>();
         let current: string | null = nodeId;
@@ -250,13 +258,22 @@ export function wireOutbox(deps: OutboxWiringDeps): OutboxWiring {
                 return true;
             }
 
-            current = lineage.madeBy(current) ?? hiddenOpener ?? null;
+            current = openerOfNode(current);
         }
 
         return false;
     };
 
     const openChat = chatOpener({ chats, placed });
+    const turns = new UnattendedTurns({
+        chats,
+        openChat,
+        routines: deps.routines,
+        notices,
+        tasks,
+        coordinator: taskWiring.coordinator,
+        endProcess: (chatId) => endRunProcess(chats, chatId)
+    });
 
     // Closing keeps a chat's record for the next open, so nothing may start its CLI while every project that places it is under Recent.
     const unlessClosed: UnlessClosed = (handler) => async (entry) => {
@@ -286,7 +303,6 @@ export function wireOutbox(deps: OutboxWiringDeps): OutboxWiring {
         return 'wait';
     };
 
-    const wakeParent = unlessClosed(taskWiring.wakeParent);
     const runParked = resumeRunParked(chats);
     worker.onParked((entry, error) => {
         runParked(entry, error);
@@ -304,51 +320,60 @@ export function wireOutbox(deps: OutboxWiringDeps): OutboxWiring {
             hasSession: (sessionId) => sessions.get(sessionId) !== undefined,
             createSession: (options) => sessions.create(options),
             killSession: (sessionId) => sessions.kill(sessionId),
-            checkCwd: deps.checkCwd
+            checkCwd: deps.checkCwd,
+            checkPlace: (nodeId) => deps.routines().checkPlace(nodeId)
         })
     );
-    worker.handle('resume-run', resumeRunHandler(chats));
+    worker.handleTurn('resume-run', turns.gate, resumeRunHandler(chats));
     // A node that left the document takes its entry along through the prune; one that is still owed runs here.
-    worker.handle(
+    worker.handleTurn(
         'resume-limit',
-        unlessClosed((entry) => (placed(entry.target) ? chats.takeUpAfterLimit(entry.target, entry.payload.turnId) : Promise.resolve()))
+        turns.gate,
+        (entry) => (placed(entry.target) ? chats.takeUpAfterLimit(entry.target, entry.payload.turnId) : Promise.resolve()),
+        unlessClosed
     );
     worker.handle('background-limit', taskWiring.backgroundLimit);
-    // A task another machine gave has no chat here to wake; its result goes back over the link instead.
-    worker.handle('wake-parent', (entry) => {
-        const task = tasks.get(entry.payload.taskId);
-        return task !== undefined && deps.isPeerTask(task) ? Promise.resolve() : wakeParent(entry);
+    worker.handleTurn('wake-parent', turns.gate, taskWiring.wakeParent, (looked) => {
+        const wakeParent = unlessClosed(looked);
+
+        // A task another machine gave has no chat here to wake; its result goes back over the link instead.
+        return (entry) => {
+            const task = tasks.get(entry.payload.taskId);
+            return task !== undefined && deps.isPeerTask(task) ? Promise.resolve() : wakeParent(entry);
+        };
     });
-    worker.handle('give-task', taskWiring.giveTask);
+    worker.handleTurn('give-task', turns.gate, taskWiring.giveTask);
     const deliverMessage = deliverMessageHandler({
         notices,
         chat: openChat,
         placed,
         words: messageWords((chatId) => tasks.openFor(chatId)?.parentId ?? null)
     });
-    worker.handle(
+    worker.handleTurn(
         'deliver-message',
-        unlessClosed(async (entry) => {
+        turns.gate,
+        async (entry) => {
             const outcome = await deliverMessage(entry);
             // Messages that went stale open no turn and are told to nobody, so a task they held is looked at here.
             taskWiring.coordinator.messagesSettled(entry.target);
 
             return outcome;
-        })
+        },
+        unlessClosed
     );
     worker.handle('end-children', endChildren.handler);
     worker.handle('deliver-summary', summaries.handler);
     worker.handle('deliver-waiting', taskWiring.deliverWaiting);
-    worker.handle('deliver-answer', unlessClosed(deliverAnswerHandler({ openChat })));
-    worker.handle(
+    worker.handleTurn('deliver-answer', turns.gate, deliverAnswerHandler({ openChat }), unlessClosed);
+    worker.handleTurn(
         'deliver-lost-work',
-        unlessClosed(
-            deliverLostWorkHandler({
-                openChat,
-                endedAt: (chatId) => lineage.endedAt(chatId),
-                owesWake: (chatId, noteId) => chats.get(chatId)?.owesRestartWake(noteId) ?? false
-            })
-        )
+        turns.gate,
+        deliverLostWorkHandler({
+            openChat,
+            endedAt: (chatId) => lineage.endedAt(chatId),
+            owesWake: (chatId, noteId) => chats.get(chatId)?.owesRestartWake(noteId) ?? false
+        }),
+        unlessClosed
     );
 
     // A node deleted before anyone ran it takes its prompt with it, and a node that is gone frees the count its opener is held to.
@@ -374,5 +399,5 @@ export function wireOutbox(deps: OutboxWiringDeps): OutboxWiring {
         }
     });
 
-    return { worker, tasks: taskWiring, endChildren, summaries, unlessClosed };
+    return { worker, tasks: taskWiring, endChildren, summaries, unlessClosed, turns };
 }

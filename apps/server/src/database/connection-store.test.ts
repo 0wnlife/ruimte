@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeWatch } from '@adecore/agents/testing';
 import { fileExists } from '@adecore/utils/fs';
 import type { DatabaseConnection } from '@ruimte/contracts';
+import { provideInsideFolders } from '../disk/machine-start.ts';
 import { PROJECT_WRITE_IO, type ProjectWriteIO } from '../projects/project-write.ts';
 import type { SessionEvent } from '../wire.ts';
 import { DatabaseConnectionStore, hasDatabaseConnections } from './connection-store.ts';
@@ -376,6 +377,21 @@ describe('hasDatabaseConnections', () => {
         await store.save('p1', 0, [shop()], 'c1');
 
         expect(hasDatabaseConnections(folder)).toBe(true);
+    });
+
+    test('a file a process inside linked to one of the machine counts as none', async () => {
+        const root = await realpath(folder);
+        const elsewhere = join(root, '..', 'theirs.json');
+        await writeFile(elsewhere, '{"version":1,"connections":[{}]}\n');
+        await symlink(elsewhere, sharedPath());
+        expect(hasDatabaseConnections(folder)).toBe(true);
+        const stop = provideInsideFolders({ folders: () => [root], worktreeFolders: () => [] });
+
+        try {
+            expect(hasDatabaseConnections(folder)).toBe(false);
+        } finally {
+            stop();
+        }
     });
 
     test('a file from a newer Ruimte or one that does not parse counts as none', async () => {

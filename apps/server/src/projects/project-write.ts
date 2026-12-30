@@ -1,8 +1,7 @@
-import { mkdir, open, readFile, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { isNotFound } from '@adecore/utils/errors';
-import { writeAtomic } from '@adecore/utils/fs';
+import type { writeAtomic } from '@adecore/utils/fs';
 import { z } from 'zod';
+import { makeOwnFolder, readOwnBytes, readOwnText, removeOwnFile, writeOwnFile } from './own-files.ts';
 import { privateDirOf, privatePathOf, viewFilePathOf } from './project-files.ts';
 
 const MoveSchema = z.object({ kind: z.enum(['drawing', 'diagram']), viewId: z.string(), shared: z.boolean(), bytes: z.string() });
@@ -19,19 +18,7 @@ export interface ProjectWriteIO {
     remove(path: string): Promise<void>;
 }
 
-async function removeDurable(path: string): Promise<void> {
-    await rm(path, { force: true });
-    if (process.platform !== 'win32') {
-        const directory = await open(dirname(path), 'r');
-        try {
-            await directory.sync();
-        } finally {
-            await directory.close();
-        }
-    }
-}
-
-export const PROJECT_WRITE_IO: ProjectWriteIO = { write: writeAtomic, remove: removeDurable };
+export const PROJECT_WRITE_IO: ProjectWriteIO = { write: writeOwnFile, remove: (path) => removeOwnFile(path, { durable: true }) };
 
 export function pendingWritePathOf(path: string): string {
     return join(privateDirOf(path), 'pending-save.json');
@@ -49,25 +36,10 @@ function stuck(path: string, why: string): ProjectWriteStuck {
     );
 }
 
-async function bytesAt(path: string): Promise<Buffer | null> {
-    try {
-        return await readFile(path);
-    } catch (error) {
-        if (isNotFound(error)) {
-            return null;
-        }
-        throw error;
-    }
-}
-
-export async function textAt(path: string): Promise<string | null> {
-    return (await bytesAt(path))?.toString('utf8') ?? null;
-}
-
 export async function writeChangedFiles(files: ReadonlyArray<{ path: string; after: string | null }>, io: ProjectWriteIO): Promise<void> {
     for (const file of files) {
-        if (file.after !== null && (await textAt(file.path)) !== file.after) {
-            await mkdir(dirname(file.path), { recursive: true });
+        if (file.after !== null && (await readOwnText(file.path)) !== file.after) {
+            await makeOwnFolder(dirname(file.path));
             await io.write(file.path, file.after, 0o644, { durable: true });
         }
     }
@@ -82,8 +54,8 @@ function movePaths(path: string, move: PendingWrite['moves'][number]) {
 
 async function checkMove(path: string, move: PendingWrite['moves'][number]) {
     const { from, to } = movePaths(path, move);
-    const source = await bytesAt(from);
-    const target = await bytesAt(to);
+    const source = await readOwnBytes(from);
+    const target = await readOwnBytes(to);
     const expected = Buffer.from(move.bytes, 'base64');
     if ((source && !source.equals(expected)) || (target && !target.equals(expected)) || (!source && !target)) {
         throw stuck(path, `the file of ${move.viewId} changed since it started`);
@@ -101,7 +73,7 @@ function filesOf(path: string, pending: PendingWrite) {
 /* Recovery never overwrites an edit made after the interrupted save. */
 async function checkUnmoved(path: string, pending: PendingWrite): Promise<void> {
     for (const file of filesOf(path, pending)) {
-        const current = await textAt(file.path);
+        const current = await readOwnText(file.path);
         if (current !== file.before && current !== file.after) {
             throw stuck(path, `${file.path} changed since it started`);
         }
@@ -116,7 +88,7 @@ async function apply(path: string, pending: PendingWrite, io: ProjectWriteIO): P
     for (const move of pending.moves) {
         const { from, to, target, expected } = await checkMove(path, move);
         if (!target) {
-            await mkdir(dirname(to), { recursive: true });
+            await makeOwnFolder(dirname(to));
             await io.write(to, expected, 0o644, { durable: true });
         }
         const { source } = await checkMove(path, move);
@@ -128,7 +100,7 @@ async function apply(path: string, pending: PendingWrite, io: ProjectWriteIO): P
 }
 
 export async function recoverProjectWrite(path: string, io: ProjectWriteIO): Promise<PendingWrite['after'] | null> {
-    const text = await textAt(pendingWritePathOf(path));
+    const text = await readOwnText(pendingWritePathOf(path));
     if (text === null) {
         return null;
     }
@@ -146,17 +118,17 @@ export async function writeProjectFiles(
     io: ProjectWriteIO
 ): Promise<void> {
     await recoverProjectWrite(path, io);
-    const before = { text: await textAt(path), private: await textAt(privatePathOf(path)) };
+    const before = { text: await readOwnText(path), private: await readOwnText(privatePathOf(path)) };
     const moves: PendingWrite['moves'] = [];
     for (const viewId of moved) {
         for (const kind of ['drawing', 'diagram'] as const) {
             const move = { kind, viewId, shared: shared.includes(viewId), bytes: '' };
             const { from, to } = movePaths(path, move);
-            const source = await bytesAt(from);
+            const source = await readOwnBytes(from);
             if (source === null) {
                 continue;
             }
-            if (await bytesAt(to)) {
+            if (await readOwnBytes(to)) {
                 throw new Error(`The project already has a file of ${viewId} in the folder it moves to. Keep one of the two, then try again`);
             }
             moves.push({ ...move, bytes: source.toString('base64') });
@@ -165,7 +137,7 @@ export async function writeProjectFiles(
     if (before.text === after.text && before.private === after.private && moves.length === 0) {
         return;
     }
-    await mkdir(privateDirOf(path), { recursive: true });
+    await makeOwnFolder(privateDirOf(path));
     // The intent is durable before the first project file changes, including every view file's bytes.
     const pending: PendingWrite = { version: 1, before, after, moves };
     await io.write(pendingWritePathOf(path), JSON.stringify(pending), 0o600, { durable: true });

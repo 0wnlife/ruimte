@@ -3,6 +3,11 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempHomes } from '../temp-home-test-helpers.ts';
 import { detectLaunches } from './detect.ts';
+import { DESCRIBED_ON_MACHINE } from './spelling.ts';
+
+function detected(folder: string, checkouts: readonly string[], sources: readonly string[] = []): ReturnType<typeof detectLaunches> {
+    return detectLaunches(folder, checkouts, DESCRIBED_ON_MACHINE, sources);
+}
 
 const runServer = `<component name="ProjectRunConfigurationManager">
   <configuration default="false" name="Run server" type="PhpBuiltInWebServerConfigurationType" factoryName="PHP Built-in Web Server" activateToolWindowBeforeRun="false" document_root="$PROJECT_DIR$/public" host="0.0.0.0" port="8000" router_script="$PROJECT_DIR$/dev/server.php" use_router_script="true">
@@ -81,7 +86,7 @@ async function write(path: string, text: string): Promise<void> {
 }
 
 async function suggested(name: string) {
-    return (await detectLaunches(folder, [])).find((suggestion) => suggestion.launch.name === name);
+    return (await detected(folder, [])).find((suggestion) => suggestion.launch.name === name);
 }
 
 const newHome = tempHomes('ruimte-detect-');
@@ -111,7 +116,7 @@ describe('run configurations', () => {
                 .replace('$PROJECT_DIR$/public', '$PROJECT_DIR$/public &amp; &#65;')
                 .replace('<method v="2" />', '<envs><env name="TOKEN" value="&quot;b&quot; &amp; &#65;"/></envs>')
         );
-        const suggestions = await detectLaunches(folder, [join(folder, 'backend'), join(folder, 'frontend')]);
+        const suggestions = await detected(folder, [join(folder, 'backend'), join(folder, 'frontend')]);
         const server = suggestions.find((suggestion) => suggestion.launch.name === 'Run & A "b"');
         expect(server).toMatchObject({
             source: 'run-xml',
@@ -131,7 +136,7 @@ describe('run configurations', () => {
     });
 
     test('a path inside the project is written from the launch folder', async () => {
-        const suggestions = await detectLaunches(folder, [join(folder, 'backend')]);
+        const suggestions = await detected(folder, [join(folder, 'backend')]);
         const prod = suggestions.find((suggestion) => suggestion.launch.name === 'Prod server');
         expect(prod?.launch.command).toBe(
             'php -dopcache.enable=1 -dopcache.jit_buffer_size=128M -dopcache.jit=tracing -dopcache.preload=dev/preload.php -S 127.0.0.1:8000 -t public dev/server.php'
@@ -140,7 +145,7 @@ describe('run configurations', () => {
     });
 
     test('a path outside the project keeps the launch on this machine', async () => {
-        const suggestions = await detectLaunches(folder, [join(folder, 'backend')]);
+        const suggestions = await detected(folder, [join(folder, 'backend')]);
         const debug = suggestions.find((suggestion) => suggestion.launch.name === 'Debug server');
         expect(debug?.private).toBe(true);
         expect(debug?.launch.command).toContain(`-dxdebug.output_dir="${join(root, 'Xdebug')}"`);
@@ -149,7 +154,7 @@ describe('run configurations', () => {
     });
 
     test('Pest runs its directory, in parallel when the file says so', async () => {
-        const suggestions = await detectLaunches(folder, [join(folder, 'backend')]);
+        const suggestions = await detected(folder, [join(folder, 'backend')]);
         expect(suggestions.find((suggestion) => suggestion.launch.name === 'Run tests')).toMatchObject({
             detail: 'Pest, parallel',
             launch: { kind: 'task', cwd: 'backend', command: 'vendor/bin/pest --parallel tests' }
@@ -157,7 +162,7 @@ describe('run configurations', () => {
     });
 
     test('a type the import cannot read is shown with its reason', async () => {
-        const suggestions = await detectLaunches(folder, [join(folder, 'backend')]);
+        const suggestions = await detected(folder, [join(folder, 'backend')]);
         expect(suggestions.find((suggestion) => suggestion.launch.name === 'Main')).toMatchObject({ unsupported: 'PHPUnit', launch: { kind: 'task' } });
     });
 
@@ -165,7 +170,7 @@ describe('run configurations', () => {
         await write('web/.run/dev.run.xml', npmDev);
         await write('web/.run/seed.run.xml', shellScript);
         await mkdir(join(folder, 'web', '.idea'), { recursive: true });
-        const suggestions = await detectLaunches(folder, [join(folder, 'web')]);
+        const suggestions = await detected(folder, [join(folder, 'web')]);
         expect(suggestions.find((suggestion) => suggestion.launch.name === 'dev')?.launch).toMatchObject({
             kind: 'service',
             cwd: 'web',
@@ -211,7 +216,7 @@ describe('run configurations', () => {
     test('a backup copy and hidden tooling folders are left alone', async () => {
         await write('~backup/backend/dev/run/Run server.run.xml', runServer);
         await write('.cache/Run server.run.xml', runServer);
-        const suggestions = await detectLaunches(folder, [join(folder, 'backend')]);
+        const suggestions = await detected(folder, [join(folder, 'backend')]);
         expect(suggestions.filter((suggestion) => suggestion.launch.name === 'Run server')).toHaveLength(1);
     });
 });
@@ -234,7 +239,7 @@ describe('package scripts', () => {
                 }
             })
         );
-        const suggestions = (await detectLaunches(folder, [join(folder, 'frontend')])).filter((suggestion) => suggestion.source === 'package-json');
+        const suggestions = (await detected(folder, [join(folder, 'frontend')])).filter((suggestion) => suggestion.source === 'package-json');
         expect(suggestions.map((suggestion) => [suggestion.launch.id, suggestion.launch.kind, suggestion.launch.command, suggestion.launch.url])).toEqual([
             ['dev', 'service', 'bun run dev', 'http://localhost:5173'],
             ['build', 'task', 'bun run build', undefined],
@@ -250,7 +255,7 @@ describe('package scripts', () => {
 
     test('composer scripts, without its own events', async () => {
         await write('api/composer.json', JSON.stringify({ scripts: { serve: 'php -S localhost:8080', 'post-install-cmd': 'x', lint: 'phpcs' } }));
-        const suggestions = (await detectLaunches(folder, [join(folder, 'api')])).filter((suggestion) => suggestion.source === 'composer-json');
+        const suggestions = (await detected(folder, [join(folder, 'api')])).filter((suggestion) => suggestion.source === 'composer-json');
         expect(suggestions.map((suggestion) => [suggestion.launch.name, suggestion.launch.kind, suggestion.launch.command])).toEqual([
             ['Serve', 'service', 'composer run serve'],
             ['Lint', 'task', 'composer run lint']
@@ -259,7 +264,7 @@ describe('package scripts', () => {
 
     test('ids stay unique over the suggestions', async () => {
         await write('shop/package.json', JSON.stringify({ scripts: { dev: 'nuxt dev', 'Build:no-check': 'tsc', '!!!': 'node server.js' } }));
-        const suggestions = await detectLaunches(folder, [join(folder, 'frontend'), join(folder, 'shop')]);
+        const suggestions = await detected(folder, [join(folder, 'frontend'), join(folder, 'shop')]);
         expect(suggestions.filter((suggestion) => suggestion.launch.name === 'Dev').map((suggestion) => suggestion.launch.id)).toEqual(['dev', 'dev-2']);
         expect(suggestions.find((suggestion) => suggestion.detail === 'Build:no-check')?.launch.id).toBe('build-no-check');
         expect(suggestions.find((suggestion) => suggestion.detail === '!!!')?.launch.id).toBe('launch');
@@ -276,9 +281,7 @@ describe('VS Code launch configurations', () => {
         await write('.vscode/launch.json', launchFile);
         await write('backend/.vscode/launch.json', launchFile);
         const sources = ['vscode-launch'];
-        const suggestions = (await detectLaunches(folder, [join(folder, 'backend')], { sources })).filter(
-            (suggestion) => suggestion.source === 'vscode-launch'
-        );
+        const suggestions = (await detected(folder, [join(folder, 'backend')], sources)).filter((suggestion) => suggestion.source === 'vscode-launch');
         expect(suggestions.map((suggestion) => [suggestion.path, suggestion.launch.cwd])).toEqual([
             ['.vscode/launch.json', undefined],
             ['backend/.vscode/launch.json', 'backend']
@@ -288,7 +291,7 @@ describe('VS Code launch configurations', () => {
 
     test('without sources, no VS Code suggestion is sent', async () => {
         await write('.vscode/launch.json', launchFile);
-        const suggestions = await detectLaunches(folder, [join(folder, 'backend')]);
+        const suggestions = await detected(folder, [join(folder, 'backend')]);
         expect(suggestions.some((suggestion) => suggestion.source === 'vscode-launch')).toBe(false);
     });
 });
@@ -296,9 +299,7 @@ describe('VS Code launch configurations', () => {
 describe('Flutter', () => {
     test('suggests the web run as a service with its address and the device run as a task, when the request names the source', async () => {
         await write('app/pubspec.yaml', 'name: atlas\n');
-        const suggestions = (await detectLaunches(folder, [join(folder, 'app')], { sources: ['pubspec-yaml'] })).filter(
-            (suggestion) => suggestion.source === 'pubspec-yaml'
-        );
+        const suggestions = (await detected(folder, [join(folder, 'app')], ['pubspec-yaml'])).filter((suggestion) => suggestion.source === 'pubspec-yaml');
 
         expect(suggestions.map((suggestion) => [suggestion.path, suggestion.launch])).toEqual([
             [
@@ -318,6 +319,6 @@ describe('Flutter', () => {
 
     test('without the source, no Flutter suggestion is sent', async () => {
         await write('pubspec.yaml', 'name: atlas\n');
-        expect((await detectLaunches(folder, [])).some((suggestion) => suggestion.source === 'pubspec-yaml')).toBe(false);
+        expect((await detected(folder, [])).some((suggestion) => suggestion.source === 'pubspec-yaml')).toBe(false);
     });
 });

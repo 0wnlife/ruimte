@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FakeWatch } from '@adecore/agents/testing';
-import { zonedTime, type AgentRoutine, type ChatInfo, type ProjectAccounts, type Routine } from '@ruimte/contracts';
+import { zonedTime, type AgentRoutine, type ChatInfo, type ChatItem, type ProjectAccounts, type Routine } from '@ruimte/contracts';
+import { projectKey } from '../disk/place-key.ts';
+import { UnknownEnvironment, type ProjectEnvironment } from '../disk/project-environment.ts';
 import { OutboxStore, type RoutineRunEntry } from '../outbox/outbox.ts';
 import { CommandApprovals } from '../sessions/command-approvals.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
@@ -22,7 +24,16 @@ let outbox: OutboxStore;
 let started: AgentRunStart[];
 let continued: Array<{ chatId: string; message: RunMessage }>;
 let chats: Map<string, Pick<ChatInfo, 'status'> & Partial<ChatInfo>>;
-let commands: Array<{ resolve: (result: CommandResult) => void }>;
+let commands: Array<{ environment: string | null; resolve: (result: CommandResult) => void }>;
+// The environment the project belongs to; null is the machine.
+let environment: ProjectEnvironment;
+// Where the live CLI of each chat runs, and whether it ends when it is asked to.
+let running: Map<string, string | null>;
+let ends: boolean;
+// The chats in a turn, who opened a chat, and the threads a look reads.
+let inTurn: Set<string>;
+let openers: Map<string, string>;
+let threads: Map<string, ChatItem[]>;
 let launches: RoutineLaunches;
 let delivered: string[];
 let adapted: Array<{ chatId: string; provider: string; model: string | undefined; account: string | undefined }>;
@@ -58,6 +69,7 @@ async function build(): Promise<{ routines: Routines; store: RoutineStore; runs:
         runs,
         authors,
         approvals,
+        environmentOf: () => environment,
         projects: () => Promise.resolve([{ projectId: PROJECT, name: 'ruimte', folder }]),
         outbox: {
             enqueue: async (projectId, target, work, notBefore) => {
@@ -84,13 +96,23 @@ async function build(): Promise<{ routines: Routines; store: RoutineStore; runs:
             adapt: (chatId, routine, account) => {
                 adapted.push({ chatId, provider: routine.provider, model: routine.selection?.model, account });
                 return adaptable;
-            }
+            },
+            runsIn: (chatId) => running.get(chatId),
+            endProcess: async (chatId) => {
+                if (ends) {
+                    running.delete(chatId);
+                }
+            },
+            inTurn: (chatId) => inTurn.has(chatId),
+            openerOf: (chatId) => openers.get(chatId) ?? null,
+            projectOf: (chatId) => (chatId === 'child-elsewhere' ? 'another-project' : PROJECT),
+            items: async (chatId) => threads.get(chatId) ?? []
         },
         accountsOf: () => projectAccounts,
         commands: {
-            run: () =>
+            run: ({ environment }) =>
                 new Promise((resolve) => {
-                    commands.push({ resolve });
+                    commands.push({ environment, resolve });
                 })
         },
         launches,
@@ -137,6 +159,12 @@ beforeEach(async () => {
     // Monday 19 Oct 2026, 08:00 in Amsterdam.
     now = zonedTime(2026, 10, 19, 8, 0, ZONE);
     zone = ZONE;
+    environment = null;
+    running = new Map();
+    ends = true;
+    inTurn = new Set();
+    openers = new Map();
+    threads = new Map();
     logged = [];
     heardChange = () => undefined;
     started = [];
@@ -825,6 +853,58 @@ describe('approval', () => {
         expect((await routines.runNow(PROJECT, 'morning')).outcome).toBe('held');
     });
 
+    test('a command approved inside never runs on this machine once its project left, and counts there again when it is back', async () => {
+        const { routines, runs } = await build();
+        environment = 'docker/box';
+        await routines.save(PROJECT, 0, nightly, false);
+        const [entry] = owed();
+        const { digest } = (await routines.list(PROJECT)).routines[0]!;
+
+        environment = null;
+        // The clock may be ahead of the news that the project moved.
+        now = entry!.payload.due;
+        await fire(routines, entry!);
+        expect(runs.of(PROJECT, 'e2e')).toMatchObject([{ state: 'skipped', skipped: 'held' }]);
+        await routines.placeMoved(projectKey(PROJECT));
+        expect(owed()).toEqual([]);
+        expect((await routines.runNow(PROJECT, 'e2e')).outcome).toBe('held');
+        expect(commands).toEqual([]);
+        expect((await routines.list(PROJECT)).routines[0]).toMatchObject({ approved: false, held: 'outside', next: null });
+        // A yes to what was shown inside is no yes to this machine.
+        await expect(routines.approve(PROJECT, 'e2e', digest)).rejects.toMatchObject({ code: 'digest-stale' });
+
+        environment = 'docker/box';
+        await routines.placeMoved(projectKey(PROJECT));
+        expect(owed()).toHaveLength(1);
+        expect((await routines.runNow(PROJECT, 'e2e')).outcome).toBe('started');
+        expect(commands).toMatchObject([{ environment: 'docker/box' }]);
+    });
+
+    test('a command approved on this machine asks again inside, and still counts here after', async () => {
+        const { routines, approvals } = await build();
+        // As a Ruimte from before the environments wrote it down.
+        await approvals.approve({ folder, environment: null }, 'routine:e2e', digestOf(nightly));
+        await routines.saveByAgent(PROJECT, nightly, 'supervised', { chatId: 'chat-1', title: 'Chat', at: now });
+        expect(owed()).toHaveLength(1);
+
+        environment = 'docker/box';
+        await routines.placeMoved(projectKey(PROJECT));
+        expect(owed()).toEqual([]);
+        const { digest, held } = (await routines.list(PROJECT)).routines[0]!;
+        expect(held).toBe('agent');
+        await routines.decline(PROJECT, 'e2e', digest);
+        expect((await routines.list(PROJECT)).routines[0]!.held).toBeUndefined();
+        await routines.approve(PROJECT, 'e2e', digest);
+        expect((await routines.list(PROJECT)).routines[0]!.approved).toBe(true);
+
+        environment = null;
+        await routines.placeMoved(projectKey(PROJECT));
+        expect((await routines.list(PROJECT)).routines[0]).toMatchObject({ approved: true, digest: digestOf(nightly) });
+        expect(owed()).toHaveLength(1);
+        expect((await routines.runNow(PROJECT, 'e2e')).outcome).toBe('started');
+        expect(commands).toMatchObject([{ environment: null }]);
+    });
+
     test('an agent never approves, and never sets a mode wider than its own', async () => {
         const { routines } = await build();
         const { routine } = await routines.saveByAgent(PROJECT, { ...morning, mode: 'full-access' }, 'auto-accept-edits', {
@@ -850,5 +930,171 @@ describe('approval', () => {
         expect((await routines.list(PROJECT)).routines[0]?.held).toBeUndefined();
         await routines.saveByAgent(PROJECT, { ...morning, prompt: 'Another prompt.' }, 'supervised', { chatId: 'chat-agent', title: 'x', at: now });
         expect((await routines.list(PROJECT)).routines[0]?.held).toBe('agent');
+    });
+});
+
+describe('while nobody can tell where projects run', () => {
+    const UNKNOWN = new UnknownEnvironment('environments.json does not read');
+
+    test('what is owed stays through a start, waits past its time and runs once somebody can', async () => {
+        const first = await build();
+        await first.routines.save(PROJECT, 0, { ...morning, schedule: { kind: 'once', date: '2026-10-19', time: '09:00' } }, false);
+        const [entry] = owed();
+
+        environment = UNKNOWN;
+        const broken = await build();
+        await broken.routines.start();
+        expect(owed()).toEqual([entry!]);
+        now = zonedTime(2026, 10, 19, 9, 30, ZONE);
+        await fire(broken.routines, owed()[0]!);
+        expect(started).toEqual([]);
+        expect(broken.runs.of(PROJECT, 'morning')).toEqual([]);
+        expect(owed().map(({ payload, notBefore }) => [payload.due, notBefore])).toEqual([[entry!.payload.due, now + 30 * 60_000]]);
+
+        environment = null;
+        const repaired = await build();
+        await repaired.routines.start();
+        now += 30 * 60_000;
+        await fire(repaired.routines, owed()[0]!);
+        expect(started).toHaveLength(1);
+        expect(repaired.runs.of(PROJECT, 'morning')).toMatchObject([{ kind: 'caught-up' }]);
+    });
+
+    test('a yes, a no and Run now are refused with the reason, and a save approves nothing', async () => {
+        const { routines } = await build();
+        environment = UNKNOWN;
+        await routines.save(PROJECT, 0, morning, false);
+        const { routine } = await routines.get(PROJECT, 'morning');
+        expect(routine.approved).toBe(false);
+        await expect(routines.approve(PROJECT, 'morning', routine.digest)).rejects.toThrow('does not read');
+        await expect(routines.decline(PROJECT, 'morning', routine.digest)).rejects.toThrow('does not read');
+        await expect(routines.runNow(PROJECT, 'morning')).rejects.toThrow('does not read');
+
+        environment = null;
+        expect((await routines.get(PROJECT, 'morning')).routine).toMatchObject({ approved: false, held: 'outside' });
+    });
+});
+
+describe('the look before a turn of a run opens', () => {
+    const turnAt = (createdAt: number, origin?: 'agent'): ChatItem =>
+        ({ kind: 'turn', id: `turn-${createdAt}`, createdAt, ...(origin === undefined ? {} : { origin }) }) as ChatItem;
+
+    /* A run approved inside, and the chat it is in. */
+    async function runInside(): Promise<{ routines: Routines; runs: RoutineRunStore; chatId: string }> {
+        const { routines, runs } = await build();
+        environment = 'docker/box';
+        await routines.save(PROJECT, 0, morning, false);
+        await routines.runNow(PROJECT, 'morning');
+
+        return { routines, runs, chatId: started[0]!.chatId };
+    }
+
+    test('lets it open only where the routine was approved, also once its run is done', async () => {
+        const { routines, chatId } = await runInside();
+        await routines.checkPlace(chatId);
+        for (const elsewhere of [null, 'docker/other', new UnknownEnvironment('does not read')]) {
+            environment = elsewhere;
+            await expect(routines.checkPlace(chatId)).rejects.toThrow();
+        }
+
+        await routines.observe(chatId, { status: 'idle', usage: { turns: 1 } } as ChatInfo);
+        await expect(routines.checkPlace(chatId)).rejects.toThrow();
+        await routines.checkPlace('chat-of-a-person');
+    });
+
+    test('leaves a chat to the person who went on with it after its run ended, however it ended', async () => {
+        const { routines, runs, chatId } = await runInside();
+        openers.set(chatId, 'routine:morning');
+        await runs.put({ ...runs.ofChat(chatId)!, state: 'failed', endedAt: 5_000 });
+        environment = null;
+        threads.set(chatId, [turnAt(1_000), turnAt(2_000), turnAt(6_000, 'agent')]);
+        await expect(routines.checkPlace(chatId)).rejects.toThrow('somewhere else');
+
+        threads.set(chatId, [turnAt(1_000), turnAt(6_000)]);
+        await routines.checkPlace(chatId);
+        // The next run is the routine's again.
+        await runs.put({ ...runs.ofChat(chatId)!, runId: 'run-next', at: runs.ofChat(chatId)!.at + 1, state: 'running', endedAt: undefined });
+        await expect(routines.checkPlace(chatId)).rejects.toThrow('somewhere else');
+    });
+
+    test('holds the agents a run opened to its place, and one a person had it open later to none', async () => {
+        const { routines, runs, chatId } = await runInside();
+        const run = runs.ofChat(chatId)!;
+        openers.set('child', chatId).set('grandchild', 'child').set('child-elsewhere', chatId);
+        // The first turn of a child is what its opener asked, which no origin says.
+        threads.set('child', [turnAt(run.at + 10)]).set('grandchild', [turnAt(run.at + 20)]);
+        for (const child of ['child', 'grandchild', 'child-elsewhere']) {
+            environment = 'docker/box';
+            await routines.checkPlace(child);
+            environment = null;
+            await expect(routines.checkPlace(child)).rejects.toThrow('somewhere else');
+        }
+
+        // The CLI of a child in another project runs where that project does.
+        environment = 'docker/box';
+        running.set('child-elsewhere', null).set('child', null);
+        await routines.checkPlace('child-elsewhere');
+        expect(running.has('child-elsewhere')).toBe(true);
+        await routines.checkPlace('child');
+        expect(running.has('child')).toBe(false);
+
+        environment = null;
+        await runs.put({ ...run, state: 'done', endedAt: run.at + 100 });
+        threads.set(chatId, [turnAt(run.at + 1), turnAt(run.at + 200)]).set('later', [turnAt(run.at + 300)]);
+        openers.set('later', chatId).set('late', chatId);
+        // Its start was still owed as the run ended, so its first turn is no person's either.
+        threads.set('late', [turnAt(run.at + 150)]);
+        await expect(routines.checkPlace('late')).rejects.toThrow('somewhere else');
+        await routines.checkPlace('later');
+        await expect(routines.checkPlace('child')).rejects.toThrow('somewhere else');
+    });
+
+    test('lets a chat that was opened before the run go its own way', async () => {
+        const { routines, runs, chatId } = await runInside();
+        environment = null;
+        openers.set('older', chatId);
+        threads.set('older', [turnAt(runs.ofChat(chatId)!.at - 10)]);
+        await routines.checkPlace('older');
+    });
+
+    test('waits for a turn that still runs elsewhere, and reads nothing for a chat that is where it was approved', async () => {
+        const { routines, chatId } = await runInside();
+        running.set(chatId, 'docker/box');
+        inTurn.add(chatId);
+        expect(await routines.lookAtPlace(chatId)).toEqual({ kind: 'open' });
+        environment = null;
+        expect(await routines.lookAtPlace(chatId)).toMatchObject({ kind: 'busy' });
+        expect(running.has(chatId)).toBe(true);
+    });
+
+    test('takes a run that names no place for one of the machine', async () => {
+        const { routines, runs, chatId } = await runInside();
+        const { environment: _environment, ...older } = runs.ofChat(chatId)!;
+        await runs.put(older);
+        await expect(routines.checkPlace(chatId)).rejects.toThrow('somewhere else');
+        environment = null;
+        await routines.checkPlace(chatId);
+    });
+
+    test('ends an idle CLI that runs elsewhere, keeps one that runs there and refuses beside one that will not end', async () => {
+        const { routines, chatId } = await runInside();
+        running.set(chatId, 'docker/box');
+        await routines.checkPlace(chatId);
+        expect(running.get(chatId)).toBe('docker/box');
+
+        running.set(chatId, null);
+        await routines.checkPlace(chatId);
+        expect(running.has(chatId)).toBe(false);
+
+        running.set(chatId, null);
+        ends = false;
+        await expect(routines.checkPlace(chatId)).rejects.toThrow('still at work');
+    });
+
+    test('tells no client which environment a run was approved in', async () => {
+        const { routines } = await runInside();
+        const { routine } = await routines.get(PROJECT, 'morning');
+        expect(routine.runs).toHaveLength(1);
+        expect(routine.runs[0]).not.toHaveProperty('environment');
     });
 });

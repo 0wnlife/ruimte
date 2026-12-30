@@ -2,12 +2,13 @@ import { ChatError, chatOpener } from '@adecore/agents/chat';
 import { WatchedSinks } from '@adecore/agents/host';
 import { AccountError } from '@adecore/agents/providers';
 import type { AgentRoutine, ChatConfigurePayload, ChatInfo, RoutinePicked, RoutineSkillsPayload, RoutineSkillsResult } from '@ruimte/contracts';
+import type { Environments } from '../environments/environments.ts';
 import { errorText } from '../error-text.ts';
 import type { LaunchRunner } from '../launches/runner.ts';
 import { startsApproved, type LaunchStore } from '../launches/store.ts';
 import { routineOpener } from '../opener.ts';
 import { attachedReferences, type Reference } from '../projects/references.ts';
-import { runCommand } from '../routines/command-run.ts';
+import { runCommandAt } from '../routines/command-run.ts';
 import { machineTimeZone } from '../routines/machine-time-zone.ts';
 import { RoutineAuthorStore, RoutineRunStore } from '../routines/routine-runs.ts';
 import { RoutineError, RoutineStore } from '../routines/routine-store.ts';
@@ -17,6 +18,7 @@ import type { AgentStores, AgentsBundle } from './agents.ts';
 import type { ArtifactsBundle } from './artifacts.ts';
 import type { LaunchesBundle } from './launches.ts';
 import type { ProjectsBundle } from './projects.ts';
+import { nodeOpener } from './unattended-turns.ts';
 
 /* The clients that asked with `routine.watch`, who hear a project's routines change. */
 class RoutineWatchers extends WatchedSinks<SessionEvent> {
@@ -155,10 +157,11 @@ interface RoutinesInput {
     projects: ProjectsBundle;
     launches: LaunchesBundle;
     artifacts: ArtifactsBundle;
+    environments: Pick<Environments, 'environmentOf' | 'environmentOfAgent' | 'readyWorkOf' | 'work'>;
 }
 
 /* Routines on this machine: their files in each project, what ran and the clock the outbox keeps for them. */
-export async function wireRoutines({ home, machineId, stores, agents, projects, launches, artifacts }: RoutinesInput): Promise<RoutinesBundle> {
+export async function wireRoutines({ home, machineId, stores, agents, projects, launches, artifacts, environments }: RoutinesInput): Promise<RoutinesBundle> {
     const project = projects.store;
     const { chats, outboxLink } = agents;
     const runs = new RoutineRunStore(home);
@@ -177,6 +180,7 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
         runs,
         authors,
         approvals: stores.commandApprovals,
+        environmentOf: (projectId) => environments.environmentOf(projectId),
         projects: async () => (await project.known()).filter((known) => project.index.has(known.projectId)),
         outbox: {
             enqueue: (projectId, target, work, notBefore) => outboxLink.enqueue(projectId, target, work, notBefore),
@@ -210,9 +214,10 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
             starting: (chatId) => stores.outbox.owes('start-agent', chatId),
             continueIn: async (chatId, { prompt, brief }, routine) => {
                 const chat = await openChat(chatId);
-                if (chat === null || chat.relocating?.() === true) {
+                if (chat === null || chat.relocating?.() === true || chat.inTurn?.() === true) {
                     return false;
                 }
+                await routines.checkPlace(chatId);
                 const { mentions, skills } = routine.picked ?? {};
                 return chat.wake({
                     text: prompt,
@@ -225,10 +230,30 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
             },
             // Opens a stored chat as well, so what it ran before is known before the run's turn opens.
             exists: async (chatId) => placed(chatId) && (await openChat(chatId)) !== null,
-            adapt: (chatId, routine, account) => adaptRunChat(chats, chatId, routine, account)
+            adapt: (chatId, routine, account) => adaptRunChat(chats, chatId, routine, account),
+            runsIn: (chatId) => (chats.get(chatId)?.pid == null ? undefined : environments.environmentOfAgent(chatId)),
+            endProcess: (chatId) => endRunProcess(chats, chatId),
+            inTurn: (chatId) => {
+                const chat = chats.get(chatId);
+
+                return chat?.pid != null && chat.info.activeTurnId !== null;
+            },
+            openerOf: nodeOpener(stores.lineage, project.hiddenAgents),
+            projectOf: (chatId) => project.index.locate(chatId)?.projectId ?? null,
+            items: async (chatId) => chats.get(chatId)?.thread.list() ?? (await chats.readChat(chatId))?.items ?? []
         },
         accountsOf: (projectId) => project.index.accountsOf(projectId),
-        commands: { run: runCommand },
+        commands: {
+            run: async ({ projectId, environment }, cwd, command, capBytes) => {
+                const work = await environments.readyWorkOf(projectId);
+
+                if (environments.environmentOf(projectId) !== environment) {
+                    throw new RoutineError('environment-not-ready', 'This project runs somewhere else than where this was approved, so nothing ran');
+                }
+
+                return await runCommandAt(work, cwd, command, capBytes);
+            }
+        },
         launches: routineLaunches(launches.store, launches.runner, async (sessionId) => (await agents.sessions.get(sessionId)?.plainText()) ?? ''),
         output: {
             latest: (projectId, key) => {
@@ -267,12 +292,25 @@ export async function wireRoutines({ home, machineId, stores, agents, projects, 
         timeZone: () => machineTimeZone(),
         onChanged: (projectId) => watchers.changed(projectId)
     });
+    /* A run nothing resumes any more. Its chat would go on waiting for the limit, which keeps the next run out of it, and nobody closes its CLI. */
+    const limitGivenUp = async (chatId: string, error: string): Promise<void> => {
+        // First, since the chat that stops waiting is read as a run that stopped on the limit alone.
+        await routines.startFailed(chatId, error);
+        chats.get(chatId)?.lapseResume();
+        await endRunProcess(chats, chatId);
+    };
     outboxLink.worker.handle('routine-run', (entry) => routines.handle(entry));
     outboxLink.worker.handle('end-run-process', (entry) => endRunProcess(chats, entry.target));
     outboxLink.worker.onParked((entry, error) => {
         if (entry.kind === 'start-agent' || entry.kind === 'resume-run') {
             void routines.startFailed(entry.target, errorText(error)).catch((e: unknown) => console.error('Noting a routine run failed:', errorText(e)));
         }
+        if (entry.kind === 'resume-limit' && routines.provenanceOf(entry.target) !== null) {
+            void limitGivenUp(entry.target, errorText(error)).catch((e: unknown) => console.error('Noting a routine run failed:', errorText(e)));
+        }
+    });
+    environments.work.onMove((key) => {
+        void routines.placeMoved(key).catch((e: unknown) => console.error('Scheduling routines after a project moved failed:', errorText(e)));
     });
     store.onOutsideChange = (projectId) => {
         void routines

@@ -1,4 +1,3 @@
-import { mkdir, readdir, rm } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { settled, SYSTEM_WATCH, type DirectoryWatcher, type Settled, type WatchSeams } from '@adecore/agents';
 import { Serializer } from '@adecore/utils/async';
@@ -6,6 +5,7 @@ import type { ProjectView } from '@ruimte/contracts';
 import { ClientSinks } from '../client-sinks.ts';
 import { errorText } from '../error-text.ts';
 import type { SessionEvent, SessionSink } from '../wire.ts';
+import { makeOwnFolder, ownNamesIn, removeOwnFile } from './own-files.ts';
 import { ProjectError } from './project-error.ts';
 import {
     tooNewMessage,
@@ -226,7 +226,7 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
         for (const dir of [this.kind.dirOf(path), this.kind.privateDirOf(path)]) {
             let names: string[];
             try {
-                names = await readdir(dir);
+                names = await ownNamesIn(dir);
             } catch {
                 continue;
             }
@@ -235,7 +235,7 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
                 if (!viewId || keep.has(viewId)) {
                     continue;
                 }
-                await rm(viewFilePathIn(dir, viewId), { force: true });
+                await removeOwnFile(viewFilePathIn(dir, viewId));
                 this.forget(projectId, viewId);
             }
         }
@@ -362,14 +362,20 @@ export abstract class ProjectViewFileStore<TDocument extends TContent & { rev: n
             holders: new Map()
         };
         this.states.set(projectId, state);
-        await this.makeFolders(state);
+        try {
+            await this.makeFolders(state);
+        } catch (e) {
+            // Left behind, it would pass for a project whose files are watched.
+            this.states.delete(projectId);
+            throw e;
+        }
         this.startWatching(projectId, state);
         return state;
     }
 
     private async makeFolders(state: OpenProjectFiles): Promise<void> {
-        await mkdir(state.dir, { recursive: true });
-        await mkdir(state.privateDir, { recursive: true });
+        await makeOwnFolder(state.dir);
+        await makeOwnFolder(state.privateDir);
     }
 
     /* The burst of one view file; a view keeps the same one for as long as the project is open. */

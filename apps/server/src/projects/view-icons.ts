@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto';
-import { lstat, lutimes, mkdir, readdir, realpath, rm } from 'node:fs/promises';
+import { lstat, lutimes, mkdir, readdir, realpath } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import { hasErrorCode, isNotFound } from '@adecore/utils/errors';
-import { writeAtomic } from '@adecore/utils/fs';
 import { ICON_MAX_BYTES, UNKNOWN_KIND, ViewImageSchema, viewImageOf, type ProjectView, type ViewImage, type ViewImageVariant } from '@ruimte/contracts';
 import { bestEffort } from '../best-effort.ts';
+import { realOrNull } from '../disk/real-path.ts';
+import { readOwnBytes, removeOwnFile, writeOwnFile } from './own-files.ts';
 import { ProjectError } from './project-error.ts';
 import { ICON_EXTENSION_BY_MIME, privateDirOf, type ViewSides } from './project-files.ts';
-import { readImage, sniffIconMime } from './project-identity.ts';
+import { sniffIconMime } from './project-identity.ts';
 
 /*
  * A view's image is a file named by its own digest, under `.ruimte/view-icons/` for a shared view and under
@@ -182,11 +183,20 @@ export async function readViewIcon(documentPath: string, side: ViewIconSide, var
         return null;
     }
     const dir = await managedDir(documentPath, side, false);
-    const read = dir === null ? null : await readImage(dir, viewIconFileOf(variant));
-    if (read === null || ICON_EXTENSION_BY_MIME[read.mime] !== variant.ext || digestOf(read.bytes) !== variant.digest) {
+    if (dir === null) {
         return null;
     }
-    return { bytes: read.bytes, mime: read.mime };
+    const path = join(dir, viewIconFileOf(variant));
+    if ((await realOrNull(path)) !== path) {
+        return null;
+    }
+    // One that will not read, or is too large, is no image of Ruimte either.
+    const bytes = await readOwnBytes(path, ICON_MAX_BYTES).catch(() => null);
+    const mime = bytes === null ? null : sniffIconMime(bytes);
+    if (bytes === null || mime === null || ICON_EXTENSION_BY_MIME[mime] !== variant.ext || digestOf(bytes) !== variant.digest) {
+        return null;
+    }
+    return { bytes, mime };
 }
 
 /*
@@ -198,7 +208,7 @@ export async function writeViewIcon(documentPath: string, side: ViewIconSide, de
         return false;
     }
     const dir = await writableDir(documentPath, side);
-    await writeAtomic(join(dir, viewIconFileOf(decoded.variant)), decoded.bytes, 0o644, { durable: true });
+    await writeOwnFile(join(dir, viewIconFileOf(decoded.variant)), decoded.bytes, 0o644, { durable: true });
     return true;
 }
 
@@ -206,7 +216,7 @@ export async function writeViewIcon(documentPath: string, side: ViewIconSide, de
 export async function removeViewIcon(documentPath: string, side: ViewIconSide, variant: ViewImageVariant): Promise<void> {
     const dir = await managedDir(documentPath, side, false);
     if (dir !== null && knownFile(viewIconFileOf(variant)) !== null) {
-        await rm(join(dir, viewIconFileOf(variant)), { force: true });
+        await removeOwnFile(join(dir, viewIconFileOf(variant)));
     }
 }
 
@@ -355,7 +365,7 @@ export async function sweepViewIcons(documentPath: string, views: readonly Proje
             }
             const info = await lstat(join(dir, name)).catch(() => null);
             if (info !== null && !info.isDirectory() && info.mtimeMs <= now - VIEW_ICON_RETENTION_MS) {
-                await rm(join(dir, name), { force: true });
+                await removeOwnFile(join(dir, name));
             }
         }
     }

@@ -3,7 +3,8 @@ import type { Dispatcher } from '../dispatcher.ts';
 import type { LaunchApprovalRequests } from '../launches/approval-requests.ts';
 import type { BeforeStartLaunches } from '../launches/before-start.ts';
 import type { LaunchRunner } from '../launches/runner.ts';
-import type { LaunchStore } from '../launches/store.ts';
+import { LaunchError, type LaunchStore } from '../launches/store.ts';
+import { answeredInTime } from './in-time.ts';
 
 interface LaunchesDeps {
     store: LaunchStore;
@@ -22,7 +23,7 @@ export function launchesArea(deps: LaunchesDeps): Area {
     return {
         name: 'launches',
         sources: [store, runner, approvals],
-        handlers: (dispatcher) => registerRequests(dispatcher, deps),
+        handlers: (dispatcher) => registerRequests(answeredInTime(dispatcher, late), deps),
         stop: [
             { phase: 'halt', label: 'Stopping the worktree preparation', run: () => beforeStart.close() },
             { phase: 'end', label: 'Closing launches', run: () => runner.close() },
@@ -31,7 +32,11 @@ export function launchesArea(deps: LaunchesDeps): Area {
     };
 }
 
-function registerRequests(dispatcher: Dispatcher, { store, runner, approvals, beforeStart }: LaunchesDeps): void {
+function late(seconds: number): LaunchError {
+    return new LaunchError('launch-timeout', `The launches of this project take longer than ${seconds} seconds. What was started goes on.`);
+}
+
+function registerRequests(dispatcher: Pick<Dispatcher, 'register'>, { store, runner, approvals, beforeStart }: LaunchesDeps): void {
     dispatcher.register('launches.read', (payload) => store.read(payload.projectId));
 
     dispatcher.register('launches.save', async (payload) => ({

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { join, resolve } from 'node:path';
+import { ToolRefusal } from '@adecore/agents/context';
 import { OutboxWorker } from '@adecore/agents/coordination';
 import type { ChatItem, LaunchStatus } from '@ruimte/contracts';
 import { OutboxStore, type OutboxEntry, type OutboxWork, type RunAfterSettleEntry } from '../outbox/outbox.ts';
@@ -7,6 +8,7 @@ import { tempHomes } from '../temp-home-test-helpers.ts';
 import { settle as flush, turnOver } from '../testing/settle.ts';
 import { AfterSettleLaunches, AfterSettleStore, type AfterSettleDeps } from './after-settle.ts';
 import { LaunchError, type ResolvedLaunch } from './store.ts';
+import { runnerInStoppedEnvironment } from './test-helpers.ts';
 
 const WORKTREE = resolve('/worktrees/repo-fix');
 
@@ -499,5 +501,104 @@ describe('running it', () => {
         await settle.handle(await owed());
         store.places('p1', new Set());
         expect(store.handledTurn('chat-1')).toBeNull();
+    });
+});
+
+describe('a project whose environment is not ready', () => {
+    const entry = {
+        id: 'entry-0',
+        projectId: 'p1',
+        target: 'chat-1',
+        kind: 'run-after-settle',
+        payload: { turnId: 'turn-1', launchId: 'run-tests', worktree: WORKTREE }
+    } as unknown as RunAfterSettleEntry;
+    const notReady = (): never => {
+        throw new LaunchError('environment-not-ready', 'Start it first.');
+    };
+    let ready: boolean;
+
+    beforeEach(async () => {
+        ready = false;
+        settle = new AfterSettleLaunches({ ...deps(), worktreesOf: async () => (ready ? worktrees : notReady()) });
+        await choose('run-tests');
+        chats.set('chat-1', chat());
+    });
+
+    test('keeps the run it owes until the environment is ready', async () => {
+        entries.push(entry as OutboxEntry);
+
+        expect(await settle.handle(entry)).toBe('wait');
+        expect(started).toEqual([]);
+        expect(store.handledTurn('chat-1')).toBeNull();
+
+        settle.readyAgain((projectId) => projectId === 'p2');
+        expect(woken).toEqual([]);
+        settle.readyAgain((projectId) => projectId === 'p1');
+        expect(woken).toEqual(['chat-1']);
+
+        ready = true;
+        expect(await settle.handle(entry)).toBeUndefined();
+        expect(started).toHaveLength(1);
+    });
+
+    test('keeps it too when the environment stops right before the start, and says nothing failed', async () => {
+        const reached = deps();
+        settle = new AfterSettleLaunches({ ...reached, runner: { ...reached.runner, startIn: async () => notReady() } });
+
+        expect(await settle.handle(entry)).toBe('wait');
+        expect(store.handledTurn('chat-1')).toBeNull();
+        expect(notes).toEqual([]);
+    });
+
+    test('keeps it when the terminal of the task fails to start in an environment that stopped unseen', async () => {
+        ready = true;
+        const runner = runnerInStoppedEnvironment();
+        settle = new AfterSettleLaunches({ ...deps(), runner });
+
+        expect(await settle.handle(entry)).toBe('wait');
+        expect(store.handledTurn('chat-1')).toBeNull();
+        expect(notes).toEqual([]);
+        runner.close();
+    });
+
+    test('counts a run that ended with its environment as no result', async () => {
+        ready = true;
+        await settle.handle(entry);
+        ready = false;
+        finish({ exitCode: 137 });
+        await flush();
+
+        expect(tested.at(-1)).toBe(`ended ${WORKTREE} undefined 137`);
+        expect(notes.at(-1)?.note).toBe('Run tests ended before it was done, because the environment of the project stopped.');
+    });
+
+    test('says nothing failed when only the check on the folder found the environment gone', async () => {
+        ready = true;
+        const reached = deps();
+        settle = new AfterSettleLaunches({
+            ...reached,
+            runner: { ...reached.runner, startIn: () => Promise.reject(new ToolRefusal('environment-not-ready', 'Start it first.')) }
+        });
+
+        expect(await settle.handle(entry)).toBe('wait');
+        expect(notes).toEqual([]);
+    });
+
+    test('owes the run of a chat that settled meanwhile once it is ready', async () => {
+        const failures = spyOn(console, 'error').mockImplementation(() => undefined);
+        tell('chat-1');
+        await flush();
+        expect(entries).toEqual([]);
+
+        ready = true;
+        settle.readyAgain((projectId) => projectId === 'p2');
+        await flush();
+        expect(entries).toEqual([]);
+        settle.readyAgain((projectId) => projectId === 'p1');
+        await flush();
+
+        expect(entries).toMatchObject([{ target: 'chat-1', payload: { turnId: 'turn-1', worktree: WORKTREE } }]);
+        expect(failures).not.toHaveBeenCalled();
+        failures.mockRestore();
     });
 });

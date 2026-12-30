@@ -12,8 +12,8 @@ const ROWS = 32;
  */
 export function managerSessions(manager: SessionManager, foregroundGroup: (pid: number) => Promise<number | null>): LaunchSessions {
     return {
-        create: async ({ sessionId, projectId, cwd, exec, env }) => {
-            await manager.create({ sessionId, projectId, cwd, exec, env, fresh: true, cols: COLS, rows: ROWS });
+        create: async ({ sessionId, projectId, cwd, exec, env, environment }) => {
+            await manager.create({ sessionId, projectId, cwd, exec, env, onlyIn: environment, fresh: true, cols: COLS, rows: ROWS });
         },
         interrupt: (sessionId) => {
             if (manager.get(sessionId)?.exited === false) {

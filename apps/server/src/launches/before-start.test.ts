@@ -10,6 +10,7 @@ import { settle as flush } from '../testing/settle.ts';
 import { BeforeStartLaunches, BeforeStartStore, SETUP_LIMIT_MS, type BeforeStartDeps } from './before-start.ts';
 import type { WorktreeRun } from './runner.ts';
 import { LaunchError, type ResolvedLaunch } from './store.ts';
+import { runnerInStoppedEnvironment } from './test-helpers.ts';
 
 const WORKTREE = resolve('/worktrees/repo-fix');
 const OTHER = resolve('/worktrees/repo-docs');
@@ -684,4 +685,210 @@ test('a restart runs the task again and then sends the prompt that waited with i
     expect(recorder.ofKind('user').map((item) => item.text)).toEqual(['say hello']);
     // The fake echoes what the agent heard.
     expect(recorder.ofKind('assistant')[0]?.text).toContain('End this turn with the result');
+});
+
+describe('a chat of a project whose environment is not ready', () => {
+    const notReady = (): never => {
+        throw new LaunchError('environment-not-ready', 'Start it first.');
+    };
+    let ready: boolean;
+    let asked: number;
+    let whenAsked: () => void;
+
+    beforeEach(async () => {
+        ready = true;
+        asked = 0;
+        whenAsked = () => undefined;
+        setup = new BeforeStartLaunches({
+            ...deps(),
+            worktreesOf: async () => {
+                const answer = ready;
+                asked += 1;
+                whenAsked();
+                moved();
+
+                return answer ? worktrees : notReady();
+            }
+        });
+        await choose();
+        workOn = false;
+        await open();
+        ready = false;
+        asked = 0;
+    });
+
+    /* Works the entry of the chat off up to where it waits. */
+    async function untilItWaits(): Promise<{ work: Promise<void> }> {
+        const work = workOff(entries[0]!);
+        await until(() => asked === 1);
+        await flush();
+
+        return { work };
+    }
+
+    test('waits for it with the reason, and its worktree is prepared once it is ready', async () => {
+        const { work } = await untilItWaits();
+
+        expect(runs).toEqual([]);
+        expect(manager.core.get('chat-1')?.isRelocating).toBe(true);
+        expect(store.isPrepared(WORKTREE, MADE_AT)).toBe(false);
+        expect(notes()).toEqual(['This chat starts once its worktree is prepared, which waits for the environment: Start it first.']);
+
+        ready = true;
+        setup.readyAgain();
+        await untilRuns(1);
+        runs[0]!.end();
+        await work;
+
+        expect(entries).toEqual([]);
+        expect(manager.core.get('chat-1')?.isRelocating).toBe(false);
+        expect(store.isPrepared(WORKTREE, MADE_AT)).toBe(true);
+    });
+
+    test('goes on when it got ready while git was asked', async () => {
+        whenAsked = () => {
+            whenAsked = () => undefined;
+            ready = true;
+            setup.readyAgain();
+        };
+        const work = workOff(entries[0]!);
+        await untilRuns(1);
+        runs[0]!.end();
+        await work;
+
+        expect(entries).toEqual([]);
+    });
+
+    test('waits again when the environment stops right before the task starts', async () => {
+        ready = true;
+        startRefusal = new LaunchError('environment-not-ready', 'Start it first.');
+        whenAsked = () => {
+            // Asked for the chat and for its turn; the start then finds the environment gone.
+            ready = asked < 2;
+        };
+        const work = workOff(entries[0]!);
+        await until(() => asked === 3);
+        await flush();
+        expect(manager.core.get('chat-1')?.isRelocating).toBe(true);
+        expect(store.isPrepared(WORKTREE, MADE_AT)).toBe(false);
+
+        whenAsked = () => undefined;
+        ready = true;
+        startRefusal = null;
+        setup.readyAgain();
+        await untilRuns(1);
+        runs[0]!.end();
+        await work;
+
+        expect(notes()).toContain('Install ended with exit code 0.');
+    });
+
+    test('waits when the terminal of the task fails to start in an environment that stopped unseen', async () => {
+        const stopped = runnerInStoppedEnvironment();
+        const reached = deps();
+        let unseen = true;
+        ready = true;
+        setup = new BeforeStartLaunches({
+            ...reached,
+            worktreesOf: async () => {
+                asked += ready ? 0 : 1;
+                moved();
+
+                return ready ? worktrees : notReady();
+            },
+            runner: {
+                ...reached.runner,
+                startIn: (resolved, worktree) => {
+                    if (!unseen) {
+                        return reached.runner.startIn(resolved, worktree);
+                    }
+                    ready = false;
+
+                    return stopped.startIn(resolved, worktree);
+                }
+            }
+        });
+        const work = workOff(entries[0]!);
+        await until(() => asked === 1);
+        await flush();
+        expect(store.isPrepared(WORKTREE, MADE_AT)).toBe(false);
+        expect(manager.core.get('chat-1')?.isRelocating).toBe(true);
+
+        ready = true;
+        unseen = false;
+        setup.readyAgain();
+        await untilRuns(1);
+        runs[0]!.end();
+        await work;
+        stopped.close();
+
+        expect(store.isPrepared(WORKTREE, MADE_AT)).toBe(true);
+    });
+
+    test('prepares the worktree again when the environment stopped during the task', async () => {
+        ready = true;
+        const work = workOff(entries[0]!);
+        await untilRuns(1);
+        ready = false;
+        asked = 0;
+        runs[0]!.end({ exitCode: 137 });
+        await until(() => asked === 2);
+        await flush();
+        expect(store.isPrepared(WORKTREE, MADE_AT)).toBe(false);
+        expect(manager.core.get('chat-1')?.isRelocating).toBe(true);
+
+        ready = true;
+        setup.readyAgain();
+        await untilRuns(2);
+        runs[1]!.end();
+        await work;
+
+        expect(store.isPrepared(WORKTREE, MADE_AT)).toBe(true);
+        expect(notes()).toContain('Install ended with exit code 0.');
+    });
+
+    test('can be closed while it waits', async () => {
+        const { work } = await untilItWaits();
+        await setup.ended('chat-1');
+        await work;
+
+        expect(runs).toEqual([]);
+        expect(entries).toEqual([]);
+    });
+
+    test('starts at once when a person chooses that nothing prepares a worktree', async () => {
+        const { work } = await untilItWaits();
+        await choose(null);
+        setup.choiceChanged('p1');
+        await work;
+
+        expect(runs).toEqual([]);
+        expect(manager.core.get('chat-1')?.isRelocating).toBe(false);
+    });
+
+    test('keeps its entry for the next start when the daemon stops', async () => {
+        const { work } = await untilItWaits();
+        setup.close();
+        await work;
+
+        expect(entries).toHaveLength(1);
+        expect(manager.core.get('chat-1')?.isRelocating).toBe(true);
+    });
+
+    test('opens with a note that nothing prepared its worktree', async () => {
+        await open('chat-2', OTHER);
+
+        expect(entries.map((entry) => entry.target)).toEqual(['chat-1']);
+        expect(manager.core.get('chat-2')?.isRelocating).toBe(false);
+        // Said before any client attached, so it is read from the thread.
+        expect(manager.core.get('chat-2')?.thread.list()).toMatchObject([
+            { kind: 'note', text: 'If this worktree is new, nothing prepared it before this chat: Start it first.' }
+        ]);
+    });
+
+    test('opens without a word in the project folder', async () => {
+        await open('chat-2', '/repo/src');
+
+        expect(manager.core.get('chat-2')?.thread.list()).toEqual([]);
+    });
 });

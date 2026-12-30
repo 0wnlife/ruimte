@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { FakeWatch } from '@adecore/agents/testing';
@@ -12,6 +12,7 @@ import {
     type ProjectContent,
     type ProjectView
 } from '@ruimte/contracts';
+import { provideInsideFolders } from '../disk/machine-start.ts';
 import type { SessionEvent } from '../wire.ts';
 import { DiagramStore } from './diagram-store.ts';
 import { DrawingStore } from './drawing-store.ts';
@@ -1387,6 +1388,60 @@ describe('what the shared file may decide', () => {
         expect(changed.at(-1)).toMatchObject({ event: 'project.changed', payload: { document: { views: [{ id: 'main' }, { id: 'mine' }] } } });
         expect((await privateFileOnDisk(folder)).views.map((view) => view.id)).toEqual(['mine']);
         expect((await privateFileOnDisk(folder)).overlay.n1).toMatchObject({ runtimeMode: 'auto', resume: 'sess-mine' });
+    });
+});
+
+describe('a project inside an environment whose `.ruimte` becomes a link out of it', () => {
+    let elsewhere: string;
+    let stop: () => void;
+
+    beforeEach(async () => {
+        elsewhere = join(root, 'elsewhere');
+        await mkdir(elsewhere);
+        const inside = [await realpath(folder)];
+        stop = provideInsideFolders({ folders: () => inside, worktreeFolders: () => [] });
+    });
+
+    afterEach(() => {
+        stop();
+    });
+
+    async function linkAway(): Promise<void> {
+        await rename(join(folder, '.ruimte'), join(folder, 'kept'));
+        await symlink(elsewhere, join(folder, '.ruimte'), 'junction');
+    }
+
+    test('a save fails with the reason and moves nothing on, so the same save lands once the link is gone', async () => {
+        const projectId = (await store.openProject({ folder })).summary.projectId;
+        await store.save(projectId, 0, content(), ['main'], 'c1');
+        await linkAway();
+
+        await expect(store.save(projectId, 1, content('edited'), ['main'], 'c1')).rejects.toMatchObject({
+            code: 'project-invalid',
+            message: expect.stringContaining('Remove the link')
+        });
+        expect(await readdir(elsewhere)).toEqual([]);
+
+        await rm(join(folder, '.ruimte'));
+        await rename(join(folder, 'kept'), join(folder, '.ruimte'));
+        expect(await store.save(projectId, 1, content('edited'), ['main'], 'c1')).toBe(2);
+        expect((await documentOnDisk(folder)).name).toBe('edited');
+    });
+
+    test('it is not opened, and nothing of it is forgotten or removed', async () => {
+        const projectId = (await store.openProject({ folder })).summary.projectId;
+        await store.save(projectId, 0, content(), ['main'], 'c1');
+        await linkAway();
+        await writeFile(join(elsewhere, 'project.json'), await readFile(join(folder, 'kept', 'project.json')));
+        store.closeAll();
+        const restarted = new ProjectStore(home, links, projectOverlays(home), fake);
+
+        await expect(restarted.openProject({ folder })).rejects.toMatchObject({ code: 'project-invalid' });
+        await expect(restarted.delete(projectId, true)).rejects.toMatchObject({ code: 'project-invalid' });
+
+        expect(await readdir(elsewhere)).toEqual(['project.json']);
+        expect((await restarted.known()).map((known) => known.projectId)).toContain(projectId);
+        restarted.closeAll();
     });
 });
 

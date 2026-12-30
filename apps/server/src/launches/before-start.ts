@@ -11,7 +11,7 @@ import { errorText } from '../error-text.ts';
 import type { OutboxWork, RunBeforeStartEntry } from '../outbox/outbox.ts';
 import { endedText } from './after-settle.ts';
 import type { LaunchClock, LaunchRunner } from './runner.ts';
-import { LaunchError, type LaunchStore, type ResolvedLaunch } from './store.ts';
+import { endedWithEnvironment, LaunchError, waitsForEnvironment, type LaunchStore, type ResolvedLaunch } from './store.ts';
 import { loadStoredChat } from './stored-chat.ts';
 import { WorktreeChoicesSchema, WorktreeChoiceStore } from './worktree-choices.ts';
 
@@ -68,7 +68,7 @@ export class BeforeStartStore extends WorktreeChoiceStore<z.infer<typeof FileSch
     }
 }
 
-type OpeningChat = Pick<ChatSession, 'id' | 'info' | 'beginRelocate' | 'endRelocate'>;
+type OpeningChat = Pick<ChatSession, 'id' | 'info' | 'addNote' | 'beginRelocate' | 'endRelocate'>;
 
 export interface BeforeStartDeps {
     store: BeforeStartStore;
@@ -83,10 +83,13 @@ export interface BeforeStartDeps {
     /* Whether another machine gave this chat its task, which never starts a command of this machine's project on its own. */
     isPeerChat(chatId: string): boolean;
     folderOf(projectId: string): string | null;
-    /* The worktrees of the repository the folder is in, without the main checkout and without one that is gone. */
-    worktreesOf(folder: string): Promise<Pick<Worktree, 'path' | 'projectId' | 'madeAt'>[]>;
+    /*
+     * The worktrees of the repository the folder is in, without the main checkout and without one that is gone. Refused with
+     * `environment-not-ready` while the environment of the project is not ready, which says nothing about them.
+     */
+    worktreesOf(projectId: string, folder: string): Promise<Pick<Worktree, 'path' | 'projectId' | 'madeAt'>[]>;
     /* The project folder within its repository, which is the same in each of its worktrees. */
-    pathInRepo(folder: string): Promise<string>;
+    pathInRepo(projectId: string, folder: string): Promise<string>;
     /* Queues the prompt an agent's node was made with, ahead of what was sent since. It stays stored until then, since the queue of a chat loses the brief beside it in a restart. */
     sendFirstPrompt(chatId: string): Promise<void>;
     /* Whether the chat's `run-before-start` entry still stands. */
@@ -164,6 +167,9 @@ export class BeforeStartLaunches {
     private readonly held = new Map<string, Held>();
     // The tasks that passed the limit and still run, which no worktree in line waits for.
     private readonly overdue = new Set<string>();
+    // The preparations that wait for an environment, all woken when anything they wait for may have changed.
+    private readonly waits = new Set<() => void>();
+    private changes = 0;
     private closed = false;
 
     constructor(deps: BeforeStartDeps) {
@@ -262,11 +268,19 @@ export class BeforeStartLaunches {
                 setup.letGo();
             }
         }
+
+        this.lookAgain();
+    }
+
+    /* The work of a project can run again: the preparations that waited for its environment go on. */
+    readyAgain(): void {
+        this.lookAgain();
     }
 
     /* The daemon stops. Every run ends with its session, which must not start the chats that wait for it. */
     close(): void {
         this.closed = true;
+        this.lookAgain();
     }
 
     private async owedFor(chat: OpeningChat): Promise<{ projectId: string; payload: RunBeforeStartEntry['payload'] } | null> {
@@ -281,7 +295,25 @@ export class BeforeStartLaunches {
                 continue;
             }
 
-            const worktree = (await this.deps.worktreesOf(folder)).find(({ path }) => isWithin(path, chat.info.cwd));
+            let worktrees: Awaited<ReturnType<BeforeStartDeps['worktreesOf']>>;
+
+            try {
+                worktrees = await this.deps.worktreesOf(projectId, folder);
+            } catch (e) {
+                // Of a chat no project places yet, this one may have nothing to do with it.
+                if (!waitsForEnvironment(e)) {
+                    throw e;
+                }
+
+                if (placedIn !== null && !isWithin(folder, chat.info.cwd)) {
+                    // On the chat itself: `chats.addNote` waits until the chat is open, which waits for this.
+                    chat.addNote('info', `If this worktree is new, nothing prepared it before this chat: ${errorText(e)}`);
+                }
+
+                continue;
+            }
+
+            const worktree = worktrees.find(({ path }) => isWithin(path, chat.info.cwd));
 
             // Only the register says when a worktree was made, so one made outside Ruimte is not known to be new.
             if (worktree?.madeAt === undefined || worktree.madeAt < choice.chosenAt || store.isPrepared(worktree.path, worktree.madeAt)) {
@@ -301,7 +333,7 @@ export class BeforeStartLaunches {
     /* Null when there is nothing to tell the chat. */
     private async prepare(entry: RunBeforeStartEntry): Promise<Outcome | null> {
         const chatId = entry.target;
-        const plan = await this.planOf(entry);
+        const plan = await this.planOf(entry, () => this.held.has(chatId));
 
         if ('outcome' in plan) {
             return plan.outcome;
@@ -309,18 +341,53 @@ export class BeforeStartLaunches {
 
         const { name } = plan.resolved.launch;
         const text = `${name} runs in this worktree first, and this chat starts once it ends. Stop ${name} in the launch menu to start sooner.`;
-        const items = this.deps.chats.get(chatId)?.thread.list() ?? [];
-
-        // A restart prepares the worktree again, and the note of the first time still stands.
-        if (!items.some((item) => item.kind === 'note' && item.text === text)) {
-            await this.deps.chats.addNote(chatId, 'info', text);
-        }
+        await this.noteOnce(chatId, text);
 
         return this.held.has(chatId) ? this.join(entry) : null;
     }
 
+    /* A restart prepares the worktree again, and the note of the first time still stands. */
+    private async noteOnce(chatId: string, text: string): Promise<void> {
+        const items = this.deps.chats.get(chatId)?.thread.list() ?? [];
+
+        if (!items.some((item) => item.kind === 'note' && item.text === text)) {
+            await this.deps.chats.addNote(chatId, 'info', text);
+        }
+    }
+
+    /* The plan once the environment of the project is ready, or none when nobody waits for it any more. */
+    private async planOf(entry: RunBeforeStartEntry, waited: () => boolean): Promise<Plan> {
+        while (!this.closed && waited()) {
+            const { changes } = this;
+
+            try {
+                return await this.planNow(entry);
+            } catch (e) {
+                if (!waitsForEnvironment(e)) {
+                    throw e;
+                }
+
+                await this.noteOnce(entry.target, `This chat starts once its worktree is prepared, which waits for the environment: ${errorText(e)}`);
+            }
+
+            // It may have become ready between the question and here, and then nothing would wake this.
+            if (changes === this.changes) {
+                await new Promise<void>((resolve) => this.waits.add(resolve));
+            }
+        }
+
+        return { outcome: null };
+    }
+
+    private lookAgain(): void {
+        const waits = [...this.waits];
+        this.changes += 1;
+        this.waits.clear();
+        waits.forEach((wake) => wake());
+    }
+
     /* Read again when the turn of a worktree in line comes, since the choice, the command and the approval may have changed by then. */
-    private async planOf(entry: RunBeforeStartEntry): Promise<Plan> {
+    private async planNow(entry: RunBeforeStartEntry): Promise<Plan> {
         const { store } = this.deps;
         const { projectId, target: chatId } = entry;
         const { launchId, worktree, madeAt } = entry.payload;
@@ -335,8 +402,12 @@ export class BeforeStartLaunches {
         let worktrees: Awaited<ReturnType<BeforeStartDeps['worktreesOf']>>;
 
         try {
-            worktrees = folder === null ? [] : await this.deps.worktreesOf(folder);
+            worktrees = folder === null ? [] : await this.deps.worktreesOf(projectId, folder);
         } catch (e) {
+            if (waitsForEnvironment(e)) {
+                throw e;
+            }
+
             // Thrown on, the chat would start and the outbox would then prepare the worktree under it.
             mark();
 
@@ -353,8 +424,12 @@ export class BeforeStartLaunches {
         let resolved: ResolvedLaunch;
 
         try {
-            resolved = await this.deps.launches.inWorktree(projectId, launchId, join(worktree, await this.deps.pathInRepo(folder)));
+            resolved = await this.deps.launches.inWorktree(projectId, launchId, join(worktree, await this.deps.pathInRepo(projectId, folder)));
         } catch (e) {
+            if (waitsForEnvironment(e)) {
+                throw e;
+            }
+
             // The menu shows no launch that is gone, so a person could not turn this off there.
             if (e instanceof LaunchError && e.code === 'launch-not-found') {
                 if (store.choiceOf(projectId)?.launchId === launchId) {
@@ -403,19 +478,25 @@ export class BeforeStartLaunches {
             setup.started = true;
 
             try {
-                const plan = await this.planOf(entry);
+                for (;;) {
+                    const plan = await this.planOf(entry, () => this.setups.get(worktree) === setup);
 
-                if ('outcome' in plan) {
-                    return plan.outcome;
+                    if ('outcome' in plan) {
+                        return plan.outcome;
+                    }
+
+                    const found = await this.run(plan.resolved, worktree, setup.over);
+
+                    if (found === 'not-ready') {
+                        continue;
+                    }
+
+                    if (found !== null && !this.closed) {
+                        plan.mark();
+                    }
+
+                    return found;
                 }
-
-                const found = await this.run(plan.resolved, worktree, setup.over);
-
-                if (found !== null && !this.closed) {
-                    plan.mark();
-                }
-
-                return found;
             } finally {
                 if (this.setups.get(worktree) === setup) {
                     this.setups.delete(worktree);
@@ -437,8 +518,11 @@ export class BeforeStartLaunches {
         return setup.outcome;
     }
 
-    /* Null when every chat that waited left, which leaves the worktree as new as it was. */
-    private async run(resolved: ResolvedLaunch, worktree: string, over: Setup['over']): Promise<Outcome | null> {
+    /*
+     * Null when every chat that waited left, which leaves the worktree as new as it was, and `not-ready` when the environment
+     * of the project stopped before the task was done.
+     */
+    private async run(resolved: ResolvedLaunch, worktree: string, over: Setup['over']): Promise<Outcome | 'not-ready' | null> {
         const { runner, clock } = this.deps;
         const { projectId, launch } = resolved;
         const key = `${projectId}\t${launch.id}`;
@@ -486,9 +570,17 @@ export class BeforeStartLaunches {
                     return { note: text, preamble: `${text} It ran in your worktree before you started.` };
                 }
 
+                if (await endedWithEnvironment(first, () => this.deps.worktreesOf(projectId, resolved.folder))) {
+                    return 'not-ready';
+                }
+
                 return failed(text, await this.outputEnd(resolved, worktree));
             }
         } catch (e) {
+            if (waitsForEnvironment(e)) {
+                return 'not-ready';
+            }
+
             return failed(`${launch.name} did not start in this worktree: ${errorText(e)}`, null);
         } finally {
             cancelLimit();

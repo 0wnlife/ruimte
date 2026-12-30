@@ -63,6 +63,7 @@ const StatSchema = z.object({
 
 export const RESULTS = {
     nothing: z.null(),
+    accepted: z.boolean(),
     path: z.string().min(1),
     paths: z.array(z.string().min(1)),
     bytes,

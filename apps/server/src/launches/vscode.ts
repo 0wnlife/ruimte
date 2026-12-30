@@ -5,7 +5,7 @@ import { isRecord } from '@adecore/utils/record';
 import type { LaunchConfigEnv } from '@ruimte/contracts';
 import { toPosix } from '../disk/posix-path.ts';
 import { shellQuote } from '../shell-quote.ts';
-import { kindOfScript, unsupported, type Built } from './detect.ts';
+import { kindOfScript, unsupported, type Built, type SpellPath } from './detect.ts';
 
 /*
  * The node launch configurations of a `.vscode/launch.json`. Only what a launch can say is read: a
@@ -29,23 +29,30 @@ class Variables {
     expandedPath = false;
 
     private readonly root: string;
+    private readonly spell: SpellPath;
 
-    constructor(root: string) {
+    constructor(root: string, spell: SpellPath) {
         this.root = root;
+        this.spell = spell;
     }
 
-    expand(value: string): string {
+    /* The text as the program that starts reads it, where the launch runs. */
+    spelled(value: string): string {
+        return this.expand(value, this.spell);
+    }
+
+    expand(value: string, spell: SpellPath = (path) => path): string {
         this.expandedPath = false;
         return value.replace(VARIABLE, (token) => {
             switch (token) {
                 case '${workspaceFolder}':
                 case '${workspaceRoot}':
                     this.expandedPath = true;
-                    return this.root;
+                    return spell(this.root);
                 case '${userHome}':
                     this.outside = true;
                     this.expandedPath = true;
-                    return homedir();
+                    return spell(homedir());
                 case '${pathSeparator}':
                 case '${/}':
                     return '/';
@@ -74,7 +81,7 @@ function envOf(value: unknown, variables: Variables): LaunchConfigEnv | undefine
         throw new Unsupported('env');
     }
     const entries = Object.entries(value as Record<string, string>).map(([name, entry]) => {
-        const expanded = variables.expand(entry);
+        const expanded = variables.spelled(entry);
         // An environment value is never relativized, so a machine path in it stays this machine's.
         variables.outside ||= variables.expandedPath;
         return [name, expanded] as const;
@@ -88,7 +95,7 @@ function scriptOf(runtimeArgs: readonly string[]): string | undefined {
     return at === -1 ? undefined : runtimeArgs[at + 1];
 }
 
-function build(configuration: Record<string, unknown>, name: string, root: string, folder: string): Built {
+function build(configuration: Record<string, unknown>, name: string, root: string, folder: string, spell: SpellPath): Built {
     const type = String(configuration.type);
     if (!NODE_TYPES.has(type)) {
         throw new Unsupported(type);
@@ -101,7 +108,7 @@ function build(configuration: Record<string, unknown>, name: string, root: strin
             throw new Unsupported(field);
         }
     }
-    const variables = new Variables(root);
+    const variables = new Variables(root, spell);
     const runtimeArgs = strings(configuration.runtimeArgs, 'runtimeArgs');
     const args = strings(configuration.args, 'args');
     if (configuration.program !== undefined && typeof configuration.program !== 'string') {
@@ -130,7 +137,7 @@ function build(configuration: Record<string, unknown>, name: string, root: strin
             return shellQuote(executable && !below.includes('/') ? `./${below}` : below);
         }
         variables.outside ||= variables.expandedPath;
-        return shellQuote(expanded);
+        return shellQuote(variables.spelled(value));
     };
     const command = [
         configuration.runtimeExecutable ?? 'node',
@@ -165,7 +172,7 @@ function parseJsonc(text: string): unknown {
 }
 
 /* Every configuration and compound in one launch.json; one this import cannot read comes back with the reason. */
-export function readVscodeLaunch(text: string, root: string, folder: string): Built[] {
+export function readVscodeLaunch(text: string, root: string, folder: string, spell: SpellPath = (path) => path): Built[] {
     const document = parseJsonc(text);
     if (!isRecord(document)) {
         return [];
@@ -175,7 +182,7 @@ export function readVscodeLaunch(text: string, root: string, folder: string): Bu
     const read = configurations.filter(isRecord).map((configuration): Built => {
         const name = typeof configuration.name === 'string' && configuration.name.trim() !== '' ? configuration.name : 'Launch';
         try {
-            return build(configuration, name, root, folder);
+            return build(configuration, name, root, folder, spell);
         } catch (error) {
             if (error instanceof Unsupported) {
                 return unsupported(name, typeof configuration.type === 'string' ? configuration.type : 'launch', error.message);

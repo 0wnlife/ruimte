@@ -1,11 +1,11 @@
-import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { fileExists } from '@adecore/utils/fs';
 import { isWithin } from '@adecore/utils/path';
 import { isRecord } from '@adecore/utils/record';
 import { freeSlug, type LaunchConfig, type LaunchConfigEnv, type LaunchConfigKind, type LaunchSuggestion } from '@ruimte/contracts';
+import { isUnanswered } from '../disk/fs-error.ts';
 import { toPosix } from '../disk/posix-path.ts';
+import { readAll, type ProjectFs } from '../disk/project-fs.ts';
 import { shellQuote } from '../shell-quote.ts';
 import { readVscodeLaunch } from './vscode.ts';
 
@@ -19,6 +19,7 @@ import { readVscodeLaunch } from './vscode.ts';
 const RUN_FILE_DEPTH = 4;
 const MAX_DIRECTORIES = 2_000;
 const MAX_SUGGESTIONS = 200;
+const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const SKIPPED_DIRECTORIES = new Set(['node_modules', 'vendor', 'dist', 'build', 'out', 'target', 'cache']);
 // Hidden folders are tooling and a leading tilde is a backup copy; these hold run configurations.
 const RUN_FILE_FOLDERS = new Set(['.run', '.idea', 'runConfigurations']);
@@ -123,6 +124,41 @@ export function kindOfScript(name: string): LaunchConfigKind {
     return SERVICE_NAME.test(name) ? 'service' : 'task';
 }
 
+/* A path of this machine as a program of the project reads it, where the launch runs. */
+export type SpellPath = (path: string) => string;
+
+/*
+ * Where a project's own files are read, and how a path in them reads there. A process inside an environment can turn any of
+ * them into a link or a pipe, so those of a linked project are read inside and never by name on the machine.
+ */
+export interface DescribedPlace {
+    fs: ProjectFs;
+    spell: SpellPath;
+}
+
+/* What a file or folder says, or null when it says nothing. An environment that does not answer ends the search. */
+async function orNothing<Answer>(answer: Promise<Answer>): Promise<Answer | null> {
+    try {
+        return await answer;
+    } catch (error) {
+        if (isUnanswered(error)) {
+            throw error;
+        }
+
+        return null;
+    }
+}
+
+async function textOf(fs: ProjectFs, path: string): Promise<string | null> {
+    const bytes = await orNothing(readAll(fs, path, MAX_FILE_BYTES));
+
+    return bytes === null ? null : new TextDecoder().decode(bytes);
+}
+
+async function exists(fs: ProjectFs, path: string): Promise<boolean> {
+    return (await orNothing(fs.stat(path))) !== null;
+}
+
 class PathScope {
     /* A path in the launch points outside the project, so it cannot travel with it. */
     outside = false;
@@ -130,11 +166,13 @@ class PathScope {
     private readonly folder: string;
     private readonly projectDir: string;
     private readonly cwd: string;
+    private readonly spell: SpellPath;
 
-    constructor(folder: string, projectDir: string, cwd: string) {
+    constructor({ folder, projectDir, spell }: RunFileContext, cwd: string) {
         this.folder = folder;
         this.projectDir = projectDir;
         this.cwd = cwd;
+        this.spell = spell;
     }
 
     /* The macros a run configuration writes paths with, as absolute paths. */
@@ -147,7 +185,7 @@ class PathScope {
         const absolute = resolve(this.cwd, this.expand(value));
         if (!isWithin(this.folder, absolute)) {
             this.outside = true;
-            return absolute;
+            return this.spell(absolute);
         }
         return toPosix(relative(this.cwd, absolute)) || '.';
     }
@@ -160,7 +198,9 @@ class PathScope {
 
     /* An environment value or an inline script, whose paths stay absolute, so one that names a path stays on this machine. */
     text(value: string): string {
-        const expanded = this.expand(value);
+        // Only what is named, since neither may be known where the launch runs.
+        const expanded = value.replace(/\$PROJECT_DIR\$/g, () => this.spell(this.projectDir)).replace(/\$USER_HOME\$/g, () => this.spell(homedir()));
+
         this.outside ||= expanded !== value;
         return expanded;
     }
@@ -176,6 +216,7 @@ class PathScope {
 interface RunFileContext {
     folder: string;
     projectDir: string;
+    spell: SpellPath;
 }
 
 export type Built = { launch: LaunchConfig; detail: string; outside: boolean; unsupported?: string };
@@ -193,7 +234,7 @@ function envOf(configuration: XmlElement, scope: PathScope): LaunchConfigEnv | u
 
 function phpServer(configuration: XmlElement, context: RunFileContext): Built {
     const attributes = configuration.attributes;
-    const scope = new PathScope(context.folder, context.projectDir, context.projectDir);
+    const scope = new PathScope(context, context.projectDir);
     const host = filled(attributes.host) ? attributes.host : 'localhost';
     const port = filled(attributes.port) ? attributes.port : '80';
     const parameters = scope.line(childOf(configuration, 'CommandLine')?.attributes.parameters ?? '');
@@ -222,7 +263,7 @@ function phpServer(configuration: XmlElement, context: RunFileContext): Built {
 
 function pestTests(configuration: XmlElement, context: RunFileContext): Built {
     const runner = childOf(configuration, 'PestRunner')?.attributes ?? {};
-    const scope = new PathScope(context.folder, context.projectDir, context.projectDir);
+    const scope = new PathScope(context, context.projectDir);
     const parts = ['vendor/bin/pest'];
     if (runner.parallel_testing_enabled === 'true') {
         parts.push('--parallel');
@@ -242,10 +283,10 @@ function pestTests(configuration: XmlElement, context: RunFileContext): Built {
 }
 
 function npmScript(configuration: XmlElement, context: RunFileContext): Built {
-    const scope = new PathScope(context.folder, context.projectDir, context.projectDir);
+    const scope = new PathScope(context, context.projectDir);
     const packageJson = childOf(configuration, 'package-json')?.attributes.value;
     const cwd = packageJson === undefined ? context.projectDir : dirname(resolve(context.projectDir, scope.expand(packageJson)));
-    const inCwd = new PathScope(context.folder, context.projectDir, cwd);
+    const inCwd = new PathScope(context, cwd);
     const command = childOf(configuration, 'command')?.attributes.value ?? 'run';
     const scripts = descendantsOf(configuration, 'script').flatMap((script) => script.attributes.value ?? []);
     const argumentsLine = inCwd.line(childOf(configuration, 'arguments')?.attributes.value ?? '');
@@ -265,7 +306,7 @@ function npmScript(configuration: XmlElement, context: RunFileContext): Built {
 }
 
 function shellScript(configuration: XmlElement, context: RunFileContext): Built {
-    const scope = new PathScope(context.folder, context.projectDir, context.projectDir);
+    const scope = new PathScope(context, context.projectDir);
     const workingDirectory = optionOf(configuration, 'SCRIPT_WORKING_DIRECTORY');
     const scriptPath = optionOf(configuration, 'SCRIPT_PATH') ?? '';
     const cwd =
@@ -274,7 +315,7 @@ function shellScript(configuration: XmlElement, context: RunFileContext): Built 
             : scriptPath === ''
               ? context.projectDir
               : dirname(resolve(context.projectDir, scope.expand(scriptPath)));
-    const inCwd = new PathScope(context.folder, context.projectDir, cwd);
+    const inCwd = new PathScope(context, cwd);
     let command: string;
     if (optionOf(configuration, 'EXECUTE_SCRIPT_FILE') === 'false') {
         command = inCwd.text(optionOf(configuration, 'SCRIPT_TEXT') ?? '').trim();
@@ -322,15 +363,15 @@ export function unsupported(name: string, detail: string, reason: string): Built
 }
 
 /* The package manager of a folder by its lockfile, looked for up to the project folder for a workspace. */
-async function packageRunner(folder: string, cwd: string): Promise<string> {
+async function packageRunner(fs: ProjectFs, folder: string, cwd: string): Promise<string> {
     for (let at = cwd; ; at = dirname(at)) {
-        if ((await fileExists(join(at, 'bun.lock'))) || (await fileExists(join(at, 'bun.lockb')))) {
+        if ((await exists(fs, join(at, 'bun.lock'))) || (await exists(fs, join(at, 'bun.lockb')))) {
             return 'bun run';
         }
-        if (await fileExists(join(at, 'pnpm-lock.yaml'))) {
+        if (await exists(fs, join(at, 'pnpm-lock.yaml'))) {
             return 'pnpm run';
         }
-        if (await fileExists(join(at, 'yarn.lock'))) {
+        if (await exists(fs, join(at, 'yarn.lock'))) {
             return 'yarn';
         }
         if (at === folder || !isWithin(folder, at) || dirname(at) === at) {
@@ -354,9 +395,10 @@ function scriptAddress(script: string): string | undefined {
     return port === undefined ? undefined : `http://localhost:${port}`;
 }
 
-async function readJson(path: string): Promise<Record<string, unknown> | null> {
+async function readJson(fs: ProjectFs, path: string): Promise<Record<string, unknown> | null> {
+    const text = await textOf(fs, path);
     try {
-        const value: unknown = JSON.parse(await readFile(path, 'utf8'));
+        const value: unknown = text === null ? null : JSON.parse(text);
         return isRecord(value) ? value : null;
     } catch {
         return null;
@@ -371,13 +413,13 @@ function scriptsOf(manifest: Record<string, unknown> | null): [string, string][]
     return Object.entries(scripts).flatMap(([name, value]) => (typeof value === 'string' ? [[name, value] as [string, string]] : []));
 }
 
-async function packageScripts(folder: string, directory: string): Promise<Built[]> {
-    const scripts = scriptsOf(await readJson(join(directory, 'package.json')));
+async function packageScripts(fs: ProjectFs, folder: string, directory: string): Promise<Built[]> {
+    const scripts = scriptsOf(await readJson(fs, join(directory, 'package.json')));
     if (scripts.length === 0) {
         return [];
     }
     const names = new Set(scripts.map(([name]) => name));
-    const runner = await packageRunner(folder, directory);
+    const runner = await packageRunner(fs, folder, directory);
     // `prebuild` and `postbuild` run with `build`, so they are no launch of their own.
     const hook = (name: string): boolean =>
         LIFECYCLE_SCRIPTS.has(name) || ((name.startsWith('pre') || name.startsWith('post')) && names.has(name.replace(/^(pre|post)/, '')));
@@ -406,8 +448,8 @@ async function packageScripts(folder: string, directory: string): Promise<Built[
  * task its device node shows. Ruimte suggests the web run rather than rewriting a person's command,
  * which would break the approval that command has.
  */
-async function flutterRuns(directory: string): Promise<Built[]> {
-    if (!(await fileExists(join(directory, 'pubspec.yaml')))) {
+async function flutterRuns(fs: ProjectFs, directory: string): Promise<Built[]> {
+    if (!(await exists(fs, join(directory, 'pubspec.yaml')))) {
         return [];
     }
     return [
@@ -427,9 +469,9 @@ async function flutterRuns(directory: string): Promise<Built[]> {
     ];
 }
 
-async function composerScripts(directory: string): Promise<Built[]> {
+async function composerScripts(fs: ProjectFs, directory: string): Promise<Built[]> {
     return (
-        scriptsOf(await readJson(join(directory, 'composer.json')))
+        scriptsOf(await readJson(fs, join(directory, 'composer.json')))
             // Composer's own events (`post-install-cmd`, `pre-autoload-dump`) run by themselves.
             .filter(([name]) => !/^(pre|post)-/.test(name))
             .map(([name]) => ({
@@ -447,19 +489,19 @@ async function composerScripts(directory: string): Promise<Built[]> {
 }
 
 /* The run configuration files under a directory, not descending into another root that is walked on its own. */
-async function runFilesUnder(root: string, roots: ReadonlySet<string>, budget: { directories: number }): Promise<string[]> {
+async function runFilesUnder(fs: ProjectFs, root: string, roots: ReadonlySet<string>, budget: { directories: number }): Promise<string[]> {
     const found: string[] = [];
     const walk = async (directory: string, depth: number): Promise<void> => {
         if (budget.directories <= 0) {
             return;
         }
         budget.directories--;
-        const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+        const entries = (await orNothing(fs.names(directory))) ?? [];
         for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
             const path = join(directory, entry.name);
-            if (entry.isFile() && (entry.name.endsWith('.run.xml') || (basename(directory) === 'runConfigurations' && entry.name.endsWith('.xml')))) {
+            if (entry.kind === 'file' && (entry.name.endsWith('.run.xml') || (basename(directory) === 'runConfigurations' && entry.name.endsWith('.xml')))) {
                 found.push(path);
-            } else if (entry.isDirectory() && depth > 0 && walksInto(entry.name) && !roots.has(path)) {
+            } else if (entry.kind === 'directory' && depth > 0 && walksInto(entry.name) && !roots.has(path)) {
                 await walk(path, depth - 1);
             }
         }
@@ -469,9 +511,9 @@ async function runFilesUnder(root: string, roots: ReadonlySet<string>, budget: {
 }
 
 /* What `$PROJECT_DIR$` stands for: the folder that holds the settings the file belongs to, else its checkout. */
-async function projectDirOf(file: string, root: string): Promise<string> {
+async function projectDirOf(fs: ProjectFs, file: string, root: string): Promise<string> {
     for (let at = dirname(file); isWithin(root, at); at = dirname(at)) {
-        if (await fileExists(join(at, '.idea'))) {
+        if (await exists(fs, join(at, '.idea'))) {
             return at;
         }
         if (at === root) {
@@ -486,38 +528,43 @@ async function projectDirOf(file: string, root: string): Promise<string> {
  * the client makes them unique against the launches the project already has. A source newer than the
  * client that asks only answers when `sources` names it, since a client validates every reply whole.
  */
-export async function detectLaunches(folder: string, checkouts: readonly string[], options: { sources?: readonly string[] } = {}): Promise<LaunchSuggestion[]> {
+export async function detectLaunches(
+    folder: string,
+    checkouts: readonly string[],
+    { fs, spell }: DescribedPlace,
+    sources: readonly string[] = []
+): Promise<LaunchSuggestion[]> {
     const roots = [folder, ...checkouts.filter((path) => path !== folder && isWithin(folder, path))];
     const rootSet = new Set(roots);
     const budget = { directories: MAX_DIRECTORIES };
     const found: { built: Built; source: LaunchSuggestion['source']; path: string }[] = [];
     for (const root of roots) {
-        for (const file of await runFilesUnder(root, rootSet, budget)) {
-            const text = await readFile(file, 'utf8').catch(() => null);
+        for (const file of await runFilesUnder(fs, root, rootSet, budget)) {
+            const text = await textOf(fs, file);
             if (text === null) {
                 continue;
             }
-            const context = { folder, projectDir: await projectDirOf(file, root) };
+            const context = { folder, projectDir: await projectDirOf(fs, file, root), spell };
             for (const built of readRunFile(text, context)) {
                 found.push({ built: { ...built, launch: { cwd: context.projectDir, ...built.launch } }, source: 'run-xml', path: file });
             }
         }
-        if (options.sources?.includes('vscode-launch')) {
+        if (sources.includes('vscode-launch')) {
             const launchFile = join(root, '.vscode', 'launch.json');
-            const text = await readFile(launchFile, 'utf8').catch(() => null);
-            for (const built of text === null ? [] : readVscodeLaunch(text, root, folder)) {
+            const text = await textOf(fs, launchFile);
+            for (const built of text === null ? [] : readVscodeLaunch(text, root, folder, spell)) {
                 found.push({ built, source: 'vscode-launch', path: launchFile });
             }
         }
-        if (options.sources?.includes('pubspec-yaml')) {
-            for (const built of await flutterRuns(root)) {
+        if (sources.includes('pubspec-yaml')) {
+            for (const built of await flutterRuns(fs, root)) {
                 found.push({ built, source: 'pubspec-yaml', path: join(root, 'pubspec.yaml') });
             }
         }
-        for (const built of await composerScripts(root)) {
+        for (const built of await composerScripts(fs, root)) {
             found.push({ built, source: 'composer-json', path: join(root, 'composer.json') });
         }
-        for (const built of await packageScripts(folder, root)) {
+        for (const built of await packageScripts(fs, folder, root)) {
             found.push({ built, source: 'package-json', path: join(root, 'package.json') });
         }
     }

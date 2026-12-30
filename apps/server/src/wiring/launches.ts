@@ -1,5 +1,9 @@
 import { join } from 'node:path';
 import { checkCwd } from '../agent-calls/project-paths.ts';
+import { projectKey, type PlaceKey } from '../disk/place-key.ts';
+import { MACHINE_REACH } from '../disk/port-reach.ts';
+import type { Environments } from '../environments/environments.ts';
+import { errorText } from '../error-text.ts';
 import { folderService } from '../git/folder-place.ts';
 import { pathInRepo } from '../git/machine.ts';
 import { GitError } from '../git/run.ts';
@@ -9,9 +13,11 @@ import type { LaunchHost } from '../launches/agent-host.ts';
 import { agentLaunches } from '../launches/agent-host.ts';
 import { LaunchApprovalRequests } from '../launches/approval-requests.ts';
 import { BeforeStartLaunches } from '../launches/before-start.ts';
+import { probeFrom } from '../launches/probe.ts';
 import { LaunchRunner, realClock } from '../launches/runner.ts';
 import { managerSessions } from '../launches/sessions.ts';
-import { LaunchStore } from '../launches/store.ts';
+import { describedAt } from '../launches/spelling.ts';
+import { LaunchError, LaunchStore } from '../launches/store.ts';
 import { foregroundGroup } from '../processes/foreground.ts';
 import type { ProjectStore } from '../projects/project-store.ts';
 import { SecretStore } from '../secrets/secret-store.ts';
@@ -46,14 +52,20 @@ interface LaunchesInput {
     agents: AgentsBundle;
     work: AgentWorkBundle;
     projects: ProjectStore;
+    environments: Environments;
     later: Later<Pick<DaemonBundles, 'git'>>;
 }
 
-export function wireLaunches({ home, stores, agents, work, projects, later }: LaunchesInput): LaunchesBundle {
+export function wireLaunches({ home, stores, agents, work, projects, environments, later }: LaunchesInput): LaunchesBundle {
     const { sessions, chats } = agents;
     const secretStore = new SecretStore(home);
     const store = new LaunchStore({
-        projects: { folderOf: (projectId) => projects.index.folderOf(projectId), worktreePaths: (folder) => later.git().checkouts.paths(folder) },
+        projects: {
+            folderOf: (projectId) => projects.index.folderOf(projectId),
+            worktreePaths: (folder) => later.git().checkouts.paths(folder),
+            environmentOf: (projectId) => environments.environmentOf(projectId),
+            describedIn: async (projectId) => describedAt(await environments.readyWorkOf(projectId))
+        },
         approvals: stores.commandApprovals,
         secrets: secretStore,
         afterSettle: work.afterSettleStore,
@@ -80,16 +92,52 @@ export function wireLaunches({ home, stores, agents, work, projects, later }: La
         holds: approvals,
         sessions: managerSessions(sessions, foregroundGroup),
         checkCwd: (folder, cwd) => checkCwd(folder, cwd, (inside) => later.git().checkouts.paths(inside)),
+        // Not `readyWorkOf`: a launch starts in an environment without Node or Bun too, where nothing reaches its files.
+        placeOf: async (projectId, anew) => {
+            const around = await environments.surroundingsOf(projectId, { anew });
+
+            return around.kind === 'not-ready' ? { notReady: around.reason } : { network: around.network };
+        },
+        probe: async (host, port, { projectId, environment }) => {
+            // Asked where the run was started. Nobody can ask there once its project left that environment.
+            const reach =
+                environment === null ? MACHINE_REACH : environments.environmentOf(projectId) === environment ? environments.work.reachOf(projectId) : null;
+
+            return reach !== null && (await probeFrom(reach, host, port));
+        },
         resolveEnv: (projectId, launchId, env) => secretStore.resolveEnv(projectId, launchId, env),
         worktreePort: (projectId, worktree) => later.git().ports.portFor(projectId, worktree)
     });
-    const agentHost = agentLaunches(store, runner, (sessionId) => sessions.get(sessionId)?.plainText() ?? Promise.resolve(null), approvals);
+    const agentHost = agentLaunches(
+        store,
+        runner,
+        (sessionId) => sessions.get(sessionId)?.plainText() ?? Promise.resolve(null),
+        approvals,
+        (nodeId) => environments.environmentOfAgent(nodeId)
+    );
     // A chat closed for good (`chats.kill`) leaves no exit to observe, and a card it stood under must not wait on it.
     stores.lifecycle.on('closed', (nodeId) => approvals.forget(nodeId));
-    const worktreesOf = (folder: string) =>
-        later
-            .git()
-            .worktrees.list(folder)
+    /* Git about a project, whose environment has to be ready for it. One that stopped while git was asked is why that failed. */
+    const whileReady = async <Answer>(projectId: string, ask: () => Promise<Answer>): Promise<Answer> => {
+        const refuseUnready = async (): Promise<void> => {
+            const place = await environments.readyWorkOf(projectId);
+
+            if (place.kind === 'not-ready') {
+                throw new LaunchError('environment-not-ready', place.reason);
+            }
+        };
+
+        await refuseUnready();
+
+        try {
+            return await ask();
+        } catch (e) {
+            await refuseUnready();
+            throw e;
+        }
+    };
+    const worktreesOf = (projectId: string, folder: string) =>
+        whileReady(projectId, () => later.git().worktrees.list(folder))
             .then((list) => list.filter((worktree) => worktree.missing !== true))
             .catch((e: unknown) => {
                 if (e instanceof GitError && e.code === 'not-a-repo') {
@@ -98,6 +146,7 @@ export function wireLaunches({ home, stores, agents, work, projects, later }: La
 
                 throw e;
             });
+    const pathInProject = (projectId: string, folder: string): Promise<string> => whileReady(projectId, () => pathInRepo(folder));
     const worktreeTests = new WorktreeTestStore({
         path: join(home, 'worktree-tests.json'),
         files: folderService(gitWorktreeFiles(agents.checkpoints), { byFolder: ['read', 'commitsSince', 'looseSubmodules', 'size'] }),
@@ -129,8 +178,8 @@ export function wireLaunches({ home, stores, agents, work, projects, later }: La
         projectOf: (chatId) => projects.index.locate(chatId)?.projectId ?? null,
         isPeerChat: (chatId) => agents.untrusted.node(chatId),
         folderOf: (projectId) => projects.index.folderOf(projectId),
-        worktreesOf: async (folder) => (await worktreesOf(folder)).map((worktree) => worktree.path),
-        pathInRepo,
+        worktreesOf: async (projectId, folder) => (await worktreesOf(projectId, folder)).map((worktree) => worktree.path),
+        pathInRepo: pathInProject,
         ofKind: (kind) => stores.outbox.ofKind(kind),
         enqueue: (projectId, chatId, entryWork) => agents.outboxLink.enqueue(projectId, chatId, entryWork),
         wake: (chatId) => agents.outboxLink.worker.wake(chatId)
@@ -154,13 +203,28 @@ export function wireLaunches({ home, stores, agents, work, projects, later }: La
         isPeerChat: (chatId) => agents.untrusted.node(chatId),
         folderOf: (projectId) => projects.index.folderOf(projectId),
         worktreesOf,
-        pathInRepo,
+        pathInRepo: pathInProject,
         sendFirstPrompt: (chatId) => agents.chatManager.sendFirstPrompt(chatId),
         owes: (chatId) => stores.outbox.owes('run-before-start', chatId),
         enqueue: (projectId, chatId, entryWork) => agents.outboxLink.enqueue(projectId, chatId, entryWork)
     });
     agents.outboxLink.worker.handle('run-before-start', (entry) => beforeStart.handle(entry));
     stores.lifecycle.on('closed', (nodeId) => beforeStart.ended(nodeId));
+
+    // A project bound to nothing again runs on the machine, which no environment that got ready says.
+    const placeMoved = (key: PlaceKey): void => {
+        // First, so a card for the place it left is marked before a start in the new one asks about it.
+        store.placeMoved(key);
+        runner.placeMoved(key).catch((e: unknown) => console.error('Starting the launches of an opened project failed:', errorText(e)));
+        beforeStart.readyAgain();
+        afterSettle.readyAgain((projectId) => projectKey(projectId) === key);
+    };
+    environments.ready.onReadyChange((key, ready) => {
+        if (ready) {
+            placeMoved(key);
+        }
+    });
+    environments.work.onMove(placeMoved);
 
     const namedPorts = async (projectId: string) => {
         // A project that is gone names no port, and the ones that run still count.

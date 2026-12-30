@@ -4,6 +4,7 @@ import { readInsideOnly } from '../disk/inside-path.ts';
 import { gitFolderOf } from '../disk/machine-start.ts';
 import { isInside } from '../disk/paths.ts';
 import type { PlaceKey } from '../disk/place-key.ts';
+import type { PortReach } from '../disk/port-reach.ts';
 import type { FsLookup, ProjectFs } from '../disk/project-fs.ts';
 import { errorText } from '../error-text.ts';
 import type { StartGuestFsOptions } from './guest-client.ts';
@@ -16,7 +17,7 @@ import type { EnvironmentTarget } from './provider.ts';
 import { WORKTREE_PROBE_SCRIPT, type InsideWorktreeRoots } from './worktree-roots.ts';
 
 /* The file guest inside an environment (`GuestFs`). */
-export interface FileGuest extends ProjectFs {
+export interface FileGuest extends ProjectFs, PortReach {
     /* Settles with the reason once it ended. */
     readonly ended: Promise<string>;
     end(): void;
@@ -93,6 +94,11 @@ export class BoundFiles {
     /* Where worktrees go inside, none until it is open. */
     get worktreeRoots(): readonly WorktreeRoot[] {
         return this.reached.kind === 'open' ? this.reached.worktreeRoots : [];
+    }
+
+    /* What asks for a server from inside; null while it is not open. */
+    get reach(): PortReach | null {
+        return this.reached.kind === 'open' ? this.reached.guest : null;
     }
 
     /* Every folder that holds worktrees of the project and exists only inside. */

@@ -1,16 +1,19 @@
-import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rm, stat, symlink } from 'node:fs/promises';
 import { Socket } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BackendLaunch, ChatSpawnOptions, SpawnChatProcess } from '@adecore/agents/chat';
 import { ANSWER_TIMEOUT_MS, MAX_ENVIRONMENT_DETAIL, MAX_WORKTREES_INSIDE } from '@ruimte/contracts';
+import { hostFs } from '../disk/host-fs.ts';
 import { insideOnlyFrom } from '../disk/inside-path.ts';
 import { provideInsideFolders, startRefusal } from '../disk/machine-start.ts';
 import { projectKey } from '../disk/place-key.ts';
+import { UnknownEnvironment } from '../disk/project-environment.ts';
 import { Dispatcher } from '../dispatcher.ts';
 import { environmentArea } from '../handlers/environment.ts';
 import { askOnce, OWNER } from '../handlers/test-helpers.ts';
+import { FakeProjectFs } from '../testing/fake-project-fs.ts';
 import { EnvironmentBindings } from './bindings.ts';
 import { shareInside, WRITE_HOOKS_SCRIPT } from './boot.ts';
 import type { StartFileGuest } from './bound-files.ts';
@@ -99,6 +102,7 @@ function placeTerminal(
         cwd?: string;
         projectId?: string;
         agent?: string;
+        onlyIn?: string | null;
         base?: Record<string, string>;
         approved?: Record<string, string>;
         lateVariables?: () => Promise<Record<string, string>>;
@@ -110,6 +114,7 @@ function placeTerminal(
         sessionId,
         run: { kind: 'shell' },
         agent: more.agent,
+        onlyIn: more.onlyIn,
         variables: { base: more.base ?? {}, ...(more.approved === undefined ? {} : { approved: more.approved }) },
         lateVariables: more.lateVariables
     });
@@ -830,6 +835,112 @@ describe('a bound project', () => {
             [projectKey('p1'), false, []]
         ]);
         expect(relay()!.killed).toEqual(['SIGTERM']);
+    });
+});
+
+describe('what a program of a project finds around it', () => {
+    test('is this machine for a project that is bound to nothing', async () => {
+        expect(await environments.surroundingsOf('p1')).toEqual({ kind: 'machine', network: 'machine' });
+    });
+
+    test('is the home folder and the network inside, asked for anew when nothing knows it is ready', async () => {
+        setUp(insideAnswers('', { network: 'net:[42]' }));
+        state.value = 'stopped';
+        await environments.bind('p1', 'docker/container');
+        expect(await environments.surroundingsOf('p1')).toEqual({ kind: 'not-ready', reason: expect.stringContaining('not ready') });
+
+        state.value = 'running';
+        expect(await environments.surroundingsOf('p1')).toEqual({ kind: 'inside', network: 'net:[42]', home: '/home/dev' });
+    });
+
+    test('is asked of the provider again for who knows better, though it still passes for ready', async () => {
+        await environments.bind('p1', 'docker/container');
+        state.value = 'stopped';
+
+        expect(await environments.surroundingsOf('p1')).toMatchObject({ kind: 'inside' });
+        expect(await environments.surroundingsOf('p1', { anew: true })).toMatchObject({ kind: 'not-ready' });
+    });
+
+    test('comes with the way to its files, of one place and once both are ready', async () => {
+        expect(await environments.readyWorkOf('p1')).toMatchObject({ kind: 'ready', surroundings: { kind: 'machine' }, fs: hostFs });
+        await environments.bind('p1', 'docker/container');
+        const files = spyOn(environments.work, 'of').mockResolvedValue({ kind: 'not-ready', reason: 'no way to the files' });
+        expect(await environments.readyWorkOf('p1')).toEqual({ kind: 'not-ready', reason: 'no way to the files' });
+
+        const fs = new FakeProjectFs();
+        files.mockImplementationOnce(async () => {
+            // A person unlinks the project between the two questions.
+            void environments.bind('p1', null);
+
+            return { kind: 'ready', fs };
+        });
+        files.mockResolvedValue({ kind: 'ready', fs: hostFs });
+        expect(await environments.readyWorkOf('p1')).toMatchObject({ kind: 'ready', surroundings: { kind: 'machine' }, fs: hostFs });
+    });
+
+    test('is the network of this machine where the environment shares it', async () => {
+        withProviders(provider(state, { network: () => Promise.resolve('host') }));
+        await environments.bind('p1', 'docker/container');
+
+        expect(await environments.surroundingsOf('p1')).toMatchObject({ kind: 'inside', network: 'machine' });
+    });
+
+    test('is one network for one way in when the environment does not say which it is', async () => {
+        folders.set('p2', folder);
+        await environments.bind('p1', 'docker/container');
+        await environments.bind('p2', 'docker/container');
+        const [first, second] = await Promise.all([environments.surroundingsOf('p1'), environments.surroundingsOf('p2')]);
+
+        expect(first).toMatchObject({ kind: 'inside', network: expect.stringContaining('box') });
+        expect(second).toEqual(first);
+    });
+
+    test('cannot be told while the bindings do not read', async () => {
+        const path = join(folder, 'environments.json');
+        await Bun.write(path, 'no json');
+        setUp(insideAnswers(), path);
+
+        expect(await environments.surroundingsOf('p1')).toMatchObject({ kind: 'not-ready' });
+        // Not the machine either, or an approval given meanwhile would count there.
+        expect(environments.environmentOf('p1')).toBeInstanceOf(UnknownEnvironment);
+        expect(environments.environmentOf('p1')).toBe(environments.environmentOf('p2'));
+    });
+});
+
+describe('the environment an approval counts for', () => {
+    test('is that of the project, ready or not', async () => {
+        expect(environments.environmentOf('p1')).toBeNull();
+        state.value = 'stopped';
+        await environments.bind('p1', 'docker/container');
+
+        expect(environments.environmentOf('p1')).toBe('docker/container');
+    });
+
+    test('is the only one a terminal that names it starts in', async () => {
+        expect(await placeTerminal('n1', { onlyIn: null })).toEqual({ kind: 'machine' });
+        expect(await placeTerminal('n1', { onlyIn: 'docker/container' })).toMatchObject({ kind: 'blocked' });
+        await environments.bind('p1', 'docker/container');
+
+        expect(await placeTerminal('n1', { onlyIn: null })).toMatchObject({ kind: 'blocked' });
+        expect(await placeTerminal('n1', { onlyIn: 'docker/other' })).toMatchObject({ kind: 'blocked' });
+        expect(await placeTerminal('n1', { onlyIn: 'docker/container' })).toMatchObject({ kind: 'inside' });
+    });
+
+    test('stays that of an agent that runs on while its project moves, until it starts again', async () => {
+        await environments.bind('p1', 'docker/container');
+        const chat = environments.chats.ofProcess(chatLaunch(folder));
+        startChat(chat);
+        await placeTerminal('n1');
+        expect(environments.environmentOfAgent('n2')).toBeNull();
+        await environments.bind('p1', null);
+
+        expect(environments.environmentOfAgent('chat-1')).toBe('docker/container');
+        expect(environments.environmentOfAgent('n1')).toBe('docker/container');
+
+        expect(() => startChat(chat)).not.toThrow();
+        await placeTerminal('n1');
+        expect(environments.environmentOfAgent('chat-1')).toBeNull();
+        expect(environments.environmentOfAgent('n1')).toBeNull();
     });
 });
 

@@ -13,10 +13,12 @@ import { borrowedHook, modeOfHook, normalizeHook, requestOfHook, settleWaiting }
 import { bestEffort } from '../best-effort.ts';
 import { ClientSinks } from '../client-sinks.ts';
 import { contextHint, toolsNote } from '../context/context-note.ts';
+import type { ProjectEnvironment } from '../disk/project-environment.ts';
 import { realOrNull } from '../disk/real-path.ts';
 import type { StartVariables } from '../environments/boot.ts';
 import type { Environments } from '../environments/environments.ts';
 import type { InsideTerminal } from '../environments/inside-starts.ts';
+import type { StartOwner } from '../environments/start-owner.ts';
 import { errorText } from '../error-text.ts';
 import {
     DEFAULT_RUNTIME_MODE,
@@ -103,6 +105,8 @@ interface CreateSessionOptions {
     args?: string[];
     // Not on the wire: a launch's command, handed to the shell as its argument so the session ends with it.
     exec?: string;
+    // Not on the wire: the one environment `exec` or `command` may run in, null for the machine; it starts nowhere else.
+    onlyIn?: ProjectEnvironment;
     // Not on the wire: variables on top of the daemon's own, which a launch sets.
     env?: Record<string, string>;
     // Not on the wire: starts on an empty screen instead of the last one of this id.
@@ -113,7 +117,7 @@ interface CreateSessionOptions {
 }
 
 /* The part of `Environments` a terminal needs. */
-export type TerminalEnvironments = Pick<Environments, 'ownerOf' | 'placeTerminal'>;
+export type TerminalEnvironments = Pick<Environments, 'environmentOfOwner' | 'ownerOf' | 'placeTerminal'>;
 
 interface SessionVariables {
     env: Record<string, string>;
@@ -184,8 +188,8 @@ export interface SessionManagerOptions {
 
 export interface CommandGate {
     /* May settle later, while an approval from before the cwd was bound moves to this cwd on disk. */
-    approved(sessionId: string, command: string, cwd: string): boolean | Promise<boolean>;
-    approve(sessionId: string, command: string, cwd: string): Promise<void>;
+    approved(sessionId: string, command: string, cwd: string, environment: ProjectEnvironment): boolean | Promise<boolean>;
+    approve(sessionId: string, command: string, cwd: string, environment: ProjectEnvironment): Promise<void>;
 }
 
 // How often a hook of a turn in flight may look for a name the session does not have yet.
@@ -368,10 +372,9 @@ export class SessionManager {
             restoredScreen = (await this.snapshots?.read(options.sessionId)) ?? undefined;
         }
 
-        const held =
-            options.command && options.forClient === undefined && !(await this.commands.approved(options.sessionId, options.command, cwd))
-                ? options.command
-                : null;
+        const asks = options.command !== undefined && options.command !== '' && options.forClient === undefined;
+        const commandIn = asks ? this.environmentFor(options) : null;
+        const held = asks && options.command && !(await this.commands.approved(options.sessionId, options.command, cwd, commandIn)) ? options.command : null;
         const prepared = this.sessionEnv(options.sessionId, env, options.env);
         // A plain shell inside gets Ruimte's integration as one on the machine does (`spawn`), its files put there first.
         const integrated = this.shellEnvironment !== undefined && launch === undefined && (options.command === undefined || held !== null);
@@ -382,7 +385,7 @@ export class SessionManager {
                 held === null ? (options.command ?? (await this.startLine(options.sessionId, launch, restoredAgent !== undefined, isInside))) : undefined;
             command = line === undefined || isInside ? line : this.handingBack(line);
         };
-        const inside = await this.insideOf(options, cwd, prepared.variables, launch?.kind, integrated, async () => {
+        const inside = await this.insideOf(asks ? { ...options, onlyIn: commandIn } : options, cwd, prepared.variables, launch?.kind, integrated, async () => {
             await buildLine(true);
             return startLineVariables(command);
         });
@@ -397,6 +400,7 @@ export class SessionManager {
             throw e;
         }
         session.heldCommand = held;
+        session.commandIn = commandIn;
         if (unoffered !== null) {
             session.notice(`Ruimte: ${unoffered} is not available on this machine, so this terminal started without it.`);
         }
@@ -493,7 +497,7 @@ export class SessionManager {
         }
         session.heldCommand = null;
         try {
-            await this.commands.approve(sessionId, command, session.cwd);
+            await this.commands.approve(sessionId, command, session.cwd, session.commandIn);
         } catch (e) {
             session.heldCommand = command;
             throw e;
@@ -501,10 +505,10 @@ export class SessionManager {
         this.typeHeld(session, command);
     }
 
-    /* A person's save approved this command for this node and cwd; a session holding exactly that one there types it now. */
-    runApproved(sessionId: string, command: string, cwd: string): void {
+    /* A person's save approved this command for this node, cwd and place; a session holding exactly that one there types it now. */
+    runApproved(sessionId: string, command: string, cwd: string, environment: ProjectEnvironment): void {
         const session = this.sessions.get(sessionId);
-        if (session && !session.exited && session.heldCommand === command && resolve(session.cwd) === resolve(cwd)) {
+        if (session && !session.exited && session.heldCommand === command && session.commandIn === environment && resolve(session.cwd) === resolve(cwd)) {
             session.heldCommand = null;
             this.typeHeld(session, command);
         }
@@ -1017,13 +1021,26 @@ export class SessionManager {
         return { env, variables: { base: { ...machine, ...own }, approved }, hookToken };
     }
 
+    private ownerOf(
+        environments: TerminalEnvironments,
+        { sessionId, projectId, forClient }: Pick<CreateSessionOptions, 'sessionId' | 'projectId' | 'forClient'>
+    ): StartOwner {
+        // A login, or a shell a person opens outside any project, is the machine's own.
+        return forClient !== undefined && projectId === undefined ? { kind: 'none' } : environments.ownerOf(sessionId, projectId);
+    }
+
+    /* The environment a session is about to start in, ready or not; null for the machine. */
+    private environmentFor(options: CreateSessionOptions): ProjectEnvironment {
+        return this.environments === null ? null : this.environments.environmentOfOwner(this.ownerOf(this.environments, options));
+    }
+
     /*
      * The program that runs this session inside its project's environment, or null on the machine; refuses one that is not
      * ready. With `agent`, the CLI a terminal agent starts, an environment without that CLI refuses it too, rather than open
      * a shell that cannot find it.
      */
     private async insideOf(
-        { sessionId, projectId, exec, forClient }: CreateSessionOptions,
+        { sessionId, projectId, exec, onlyIn, forClient }: CreateSessionOptions,
         cwd: string,
         variables: StartVariables,
         agent: string | undefined,
@@ -1034,10 +1051,10 @@ export class SessionManager {
             return null;
         }
         const placed = await this.environments.placeTerminal({
-            // A login, or a shell a person opens outside any project, is the machine's own.
-            owner: forClient !== undefined && projectId === undefined ? { kind: 'none' } : this.environments.ownerOf(sessionId, projectId),
+            owner: this.ownerOf(this.environments, { sessionId, projectId, forClient }),
             cwd,
             sessionId,
+            onlyIn,
             variables,
             run:
                 exec !== undefined

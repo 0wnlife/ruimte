@@ -12,11 +12,19 @@ export interface ChatStartPlaces {
     placeNow(start: PlacedStart): PlaceLookup;
     // What the environment of a start's project is called, ready or not; null for a project that runs on the machine.
     boundTitle(owner: StartOwner): string | null;
+    /* Hears the environment a chat's CLI starts in, null for the machine. */
+    started(chatId: string, environment: string | null): void;
 }
 
 /* A start of a chat, and which project's it is. */
 interface ChatStart {
     launch: BackendLaunch;
+    chat: StartingChat;
+}
+
+interface StartingChat {
+    /* Absent for a launch that names no chat. */
+    id: string | undefined;
     owner: StartOwner;
 }
 
@@ -44,10 +52,10 @@ export class ChatStarts {
      * which the relay answers inside.
      */
     ofProcess(given: BackendLaunch): BackendLaunch {
-        const { launch, owner } = this.chatStart(given);
+        const { launch, chat } = this.chatStart(given);
         const base = launch.spawn ?? this.spawn;
 
-        return { ...launch, spawn: (options) => this.spawnChat(owner, base, options) };
+        return { ...launch, spawn: (options) => this.spawnChat(chat, base, options) };
     }
 
     /*
@@ -55,7 +63,8 @@ export class ChatStarts {
      * same path inside, or exists only there, which it is then told by its path inside. A folder beside it that has another path there is left out, since the agent would not find it.
      */
     ofProtocol(given: BackendLaunch): BackendLaunch {
-        const { launch, owner } = this.chatStart(given);
+        const { launch, chat } = this.chatStart(given);
+        const { owner } = chat;
         const base = launch.spawn ?? this.spawn;
         const { cwd } = launch;
         const told = shownPath(cwd);
@@ -77,7 +86,7 @@ export class ChatStarts {
                 this.spawnedInside.delete(spawn);
             }
 
-            return this.spawnChat(owner, base, options);
+            return this.spawnChat(chat, base, options);
         };
 
         return { ...launch, cwd: told, ...(folders === undefined ? {} : { folders }), spawn };
@@ -90,13 +99,13 @@ export class ChatStarts {
 
     /* A chat whose CLI keeps its settings and history in a folder of this machine that goes into no environment. */
     ofMachine(given: BackendLaunch): BackendLaunch {
-        const { launch, owner } = this.chatStart(given);
+        const { launch, chat } = this.chatStart(given);
         const base = launch.spawn ?? this.spawn;
 
         return {
             ...launch,
             spawn: (options) => {
-                const title = this.places.boundTitle(owner);
+                const title = this.places.boundTitle(chat.owner);
 
                 if (title !== null) {
                     throw new Error(
@@ -104,7 +113,7 @@ export class ChatStarts {
                     );
                 }
 
-                return this.spawnChat(owner, base, options);
+                return this.spawnChat(chat, base, options);
             }
         };
     }
@@ -115,7 +124,10 @@ export class ChatStarts {
      * while its chat runs.
      */
     inDaemon(given: BackendLaunch): { launch: BackendLaunch; check(): void } {
-        const { launch, owner } = this.chatStart(given);
+        const {
+            launch,
+            chat: { owner }
+        } = this.chatStart(given);
 
         return {
             launch,
@@ -139,17 +151,23 @@ export class ChatStarts {
     private chatStart(given: BackendLaunch): ChatStart {
         const { [CHAT_ID_VARIABLE]: chatId } = given.env;
 
-        return { launch: { ...given, env: withoutChatId(given.env) }, owner: chatId === undefined ? { kind: 'unknown' } : this.places.ownerOf(chatId) };
+        return {
+            launch: { ...given, env: withoutChatId(given.env) },
+            chat: { id: chatId, owner: chatId === undefined ? { kind: 'unknown' } : this.places.ownerOf(chatId) }
+        };
     }
 
-    private spawnChat(owner: StartOwner, base: SpawnChatProcess, options: ChatSpawnOptions): ReturnType<SpawnChatProcess> {
+    private spawnChat({ id, owner }: StartingChat, base: SpawnChatProcess, options: ChatSpawnOptions): ReturnType<SpawnChatProcess> {
         const lookup = this.places.placeNow({ owner, cwd: options.cwd });
 
-        if (lookup.kind === 'machine') {
-            return base(options);
-        }
         if (lookup.kind === 'blocked') {
             throw new Error(lookup.reason);
+        }
+        if (id !== undefined) {
+            this.places.started(id, lookup.kind === 'inside' ? lookup.placement.environment : null);
+        }
+        if (lookup.kind === 'machine') {
+            return base(options);
         }
 
         return this.starts.chat(lookup, base, options);

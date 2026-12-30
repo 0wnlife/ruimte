@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CommandApprovals } from '../sessions/command-approvals.ts';
@@ -33,32 +34,46 @@ afterEach(async () => {
 
 describe('the bounds the daemon builds its terminals and chats with', () => {
     test('hold a command until a person approved it for its node', async () => {
-        expect(await bounds.commands.approved('node', 'bun dev', project)).toBe(false);
+        expect(await bounds.commands.approved('node', 'bun dev', project, null)).toBe(false);
 
-        await bounds.commands.approve('node', 'bun dev', project);
-        expect(await bounds.commands.approved('node', 'bun dev', project)).toBe(true);
-        expect(await bounds.commands.approved('node', 'rm -rf .', project)).toBe(false);
-        expect(await bounds.commands.approved('other', 'bun dev', project)).toBe(false);
+        await bounds.commands.approve('node', 'bun dev', project, null);
+        expect(await bounds.commands.approved('node', 'bun dev', project, null)).toBe(true);
+        expect(await bounds.commands.approved('node', 'rm -rf .', project, null)).toBe(false);
+        expect(await bounds.commands.approved('other', 'bun dev', project, null)).toBe(false);
     });
 
     test('hold an approved command again once it would run in another folder', async () => {
-        await bounds.commands.approve('node', 'bun dev', join(project, 'src'));
+        await bounds.commands.approve('node', 'bun dev', join(project, 'src'), null);
 
-        expect(await bounds.commands.approved('node', 'bun dev', join(project, 'src'))).toBe(true);
-        expect(await bounds.commands.approved('node', 'bun dev', join(project, 'other'))).toBe(false);
-        expect(await bounds.commands.approved('node', 'bun dev', project)).toBe(false);
+        expect(await bounds.commands.approved('node', 'bun dev', join(project, 'src'), null)).toBe(true);
+        expect(await bounds.commands.approved('node', 'bun dev', join(project, 'other'), null)).toBe(false);
+        expect(await bounds.commands.approved('node', 'bun dev', project, null)).toBe(false);
     });
 
     test('keep an approval made before the folder was bound for a terminal in its project folder', async () => {
-        await approvals.approve(project, 'node', 'bun dev');
+        await approvals.approve({ folder: project, environment: null }, 'node', 'bun dev');
 
-        expect(await bounds.commands.approved('node', 'bun dev', project)).toBe(true);
-        expect(await bounds.commands.approved('node', 'bun dev', join(project, 'src'))).toBe(false);
+        expect(await bounds.commands.approved('node', 'bun dev', project, null)).toBe(true);
+        expect(await bounds.commands.approved('node', 'bun dev', join(project, 'src'), null)).toBe(false);
+    });
+
+    test('keep the approvals of this machine under the name they always had, so nobody is asked again', async () => {
+        await bounds.commands.approve('node', 'bun dev', project, null);
+        const known = createHash('sha256')
+            .update(JSON.stringify([project, 'node', 'bun dev']))
+            .digest('hex');
+        expect(await readdir(join(root, 'home', 'command-approvals'))).toEqual([`${known}.json`]);
+
+        expect(await bounds.commands.approved('node', 'bun dev', project, 'docker/box')).toBe(false);
+        await bounds.commands.approve('node', 'bun test', project, 'docker/box');
+        expect(await bounds.commands.approved('node', 'bun test', project, 'docker/box')).toBe(true);
+        expect(await bounds.commands.approved('node', 'bun test', project, 'docker/other')).toBe(false);
+        expect(await bounds.commands.approved('node', 'bun test', project, null)).toBe(false);
     });
 
     test('hold every command of a node no project places, and refuse to approve one', async () => {
-        expect(await bounds.commands.approved('unplaced', 'bun dev', project)).toBe(false);
-        await expect(bounds.commands.approve('unplaced', 'bun dev', project)).rejects.toThrow('No project this machine knows places unplaced');
+        expect(await bounds.commands.approved('unplaced', 'bun dev', project, null)).toBe(false);
+        await expect(bounds.commands.approve('unplaced', 'bun dev', project, null)).rejects.toThrow('No project this machine knows places unplaced');
     });
 
     test('keep a node an agent made inside its project folder', async () => {

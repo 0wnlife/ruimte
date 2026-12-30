@@ -58,6 +58,18 @@ export function provideInsideFolders(inside: InsideFolders): () => void {
     };
 }
 
+/*
+ * Whether a process inside an environment may change what stands at a real path of this machine, or something in it. Also
+ * while nobody can tell.
+ */
+export function mayBeWrittenInside(real: string): boolean {
+    return [...known].some((inside) => {
+        const folders = inside.folders();
+
+        return folders === null || folders.some((written) => isWithin(written, real) || isWithin(real, written));
+    });
+}
+
 /* A checkout as its files say it is: its top, its own git folder and the one its worktrees share. */
 interface Checkout {
     top: string;

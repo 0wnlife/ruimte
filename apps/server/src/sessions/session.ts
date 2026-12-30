@@ -10,6 +10,7 @@ import {
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { Terminal } from '@xterm/headless';
 import { machineCwdOf } from '../disk/inside-path.ts';
+import type { ProjectEnvironment } from '../disk/project-environment.ts';
 import type { InsideTerminal } from '../environments/inside-starts.ts';
 import { shellName, type PtyAdapter, type PtyProcess } from '../pty/pty.ts';
 import { fitScreen } from './fit-screen.ts';
@@ -123,6 +124,8 @@ export class Session {
     reportedMode: RuntimeMode | null = null;
     // A command from a project file the shell started without, until a person on this machine says yes to it.
     heldCommand: string | null = null;
+    // The environment this session was started in when it was given a command, null for the machine, which a yes to that command counts for.
+    commandIn: ProjectEnvironment = null;
     // On Windows: a line typed in Git Bash ended in the shell of the person, so this session no longer reads POSIX.
     handedBack = false;
     private readonly terminal: Terminal;

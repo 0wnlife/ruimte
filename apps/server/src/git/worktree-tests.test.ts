@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { insideOnlyFrom } from '../disk/inside-path.ts';
+import { projectKey } from '../disk/place-key.ts';
 import { tempHomes } from '../temp-home-test-helpers.ts';
 import { WorktreeTestStore, type TestLaunch, type WorktreeFiles, type WorktreeTestsOptions } from './worktree-tests.ts';
 
@@ -196,4 +198,18 @@ describe('a run that is still to come', () => {
 
         expect(heard).toEqual([path, path]);
     });
+});
+
+test('a worktree that exists only inside an environment keeps its result while another is written, and over a restart', async () => {
+    const machine = path;
+    const inside = insideOnlyFrom(projectKey('p1'), ['workspaces', 'app.worktrees', 'lexer']);
+    path = inside;
+    await run(1);
+    path = machine;
+    await run(0);
+    store = new WorktreeTestStore(options());
+
+    expect((await store.describe({ path: inside })).tests.result?.exitCode).toBe(1);
+    store.forget(inside);
+    expect((await store.describe({ path: inside })).tests).toEqual({});
 });

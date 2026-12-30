@@ -29,6 +29,7 @@ function resolved(id: string, command = `run ${id}`): ResolvedLaunch {
         env: {},
         url: null,
         port: null,
+        environment: null,
         approved: false
     };
 }

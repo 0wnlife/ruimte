@@ -8,6 +8,7 @@ import { hostFs } from '../disk/host-fs.ts';
 import { insideOnlyFrom } from '../disk/inside-path.ts';
 import { provideInsideFolders, startRefusal } from '../disk/machine-start.ts';
 import { projectKey, type PlaceKey } from '../disk/place-key.ts';
+import { MACHINE_REACH } from '../disk/port-reach.ts';
 import type { FsLookup } from '../disk/project-fs.ts';
 import type { StandingInside } from '../disk/standing-inside.ts';
 import { settle } from '../testing/settle.ts';
@@ -162,6 +163,25 @@ describe('the work of a project', () => {
         failing = null;
         await environments.refresh('app');
         expect(whereOf(await environments.work.of('app'))).toBe('mounted');
+    });
+
+    test('has its servers asked for from where it runs, and by nobody while that is not ready', async () => {
+        expect(environments.work.reachOf('app')).toBe(MACHINE_REACH);
+        await environments.bind('app', ENVIRONMENT);
+        await environments.work.of('app');
+        guests[0]!.fs.listening.add(8000);
+
+        expect(await environments.work.reachOf('app')?.connects('127.0.0.1', 8000, 1_000)).toBe(true);
+        expect(await environments.work.reachOf('app')?.connects('127.0.0.1', 8001, 1_000)).toBe(false);
+
+        guests[0]!.fs.endBy('the container stopped');
+        await settle();
+        expect(environments.work.reachOf('app')).toBeNull();
+
+        await writeFile(bindings, 'no json');
+        const unreadable = makeEnvironments();
+        expect(unreadable.work.reachOf('other')).toBeNull();
+        unreadable.dispose();
     });
 
     test('a file guest that ends takes no terminal along, and is opened again only when the environment is asked again', async () => {
