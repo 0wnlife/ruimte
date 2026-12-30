@@ -58,6 +58,7 @@ export const OutboxWorkSchema = z.discriminatedUnion(
 
 /* What the store and the worker ask of a kind, with the entry types of the kinds apart left out. */
 interface KindTraits {
+    turn: 'opens' | 'starts' | 'none';
     outlivesTarget: boolean;
     retries?: number;
     lanes?(entry: { kind: string; target: string; payload: unknown }): string[];

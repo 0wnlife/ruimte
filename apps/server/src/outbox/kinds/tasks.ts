@@ -2,6 +2,7 @@ import { BackgroundLimitWorkSchema, DeliverWaitingWorkSchema, GiveTaskWorkSchema
 import { defineOutboxKind } from '../kind.ts';
 
 export const wakeParentKind = defineOutboxKind(WakeParentWorkSchema, {
+    turn: 'opens',
     parked: {
         chat: 'target',
         alert: true,
@@ -10,14 +11,16 @@ export const wakeParentKind = defineOutboxKind(WakeParentWorkSchema, {
 });
 
 export const giveTaskKind = defineOutboxKind(GiveTaskWorkSchema, {
+    turn: 'opens',
     parked: { text: (_entry, title, reason) => `Could not give ${title} its task: ${reason}` }
 });
 
 export const backgroundLimitKind = defineOutboxKind(BackgroundLimitWorkSchema, {
+    turn: 'none',
     parked: {
         text: (_entry, title, reason) => `Could not end the task of ${title} after its background commands ran too long: ${reason}`
     }
 });
 
 /* A note about a waiting child was only news. */
-export const deliverWaitingKind = defineOutboxKind(DeliverWaitingWorkSchema);
+export const deliverWaitingKind = defineOutboxKind(DeliverWaitingWorkSchema, { turn: 'none' });

@@ -15,7 +15,15 @@ export interface OutboxParkedNote<Entry> {
     alert?: boolean;
 }
 
+/*
+ * Whether handling the work puts a chat to work with nobody there to send the turn. `opens` goes through
+ * the look at where its chat may run, which `TurnWorker` holds it to; `starts` makes the agent and asks
+ * that look itself, after its own waits; `none` opens no turn of its own.
+ */
+type OutboxTurn = 'opens' | 'starts' | 'none';
+
 interface OutboxKindTraits<Schema extends OutboxKindSchema> {
+    turn: OutboxTurn;
     /* Work owed exactly because its target is gone, which pruning therefore keeps. */
     outlivesTarget?: boolean;
     /* The nodes the work holds beside its target, so nothing else about them runs while it does. */
@@ -38,6 +46,6 @@ export interface OutboxKind<Schema extends OutboxKindSchema = OutboxKindSchema> 
     readonly outlivesTarget: boolean;
 }
 
-export function defineOutboxKind<const Schema extends OutboxKindSchema>(schema: Schema, traits: OutboxKindTraits<Schema> = {}): OutboxKind<Schema> {
+export function defineOutboxKind<const Schema extends OutboxKindSchema>(schema: Schema, traits: OutboxKindTraits<Schema>): OutboxKind<Schema> {
     return { ...traits, kind: schema.shape.kind.value, schema, outlivesTarget: traits.outlivesTarget ?? false };
 }

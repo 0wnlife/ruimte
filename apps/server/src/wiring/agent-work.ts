@@ -25,6 +25,7 @@ import type { ProvidersBundle } from './providers.ts';
 import type { RemoteBundle } from './remote.ts';
 import type { RoutinesBundle } from './routines.ts';
 import type { DaemonSeams } from './seams.ts';
+import type { UnattendedTurns } from './unattended-turns.ts';
 
 /* What the outbox drives on behalf of agents: starts, tasks, wakes and what a node takes along when it goes. */
 export interface AgentWorkBundle {
@@ -33,6 +34,8 @@ export interface AgentWorkBundle {
     endChildren: EndChildrenWiring;
     summaries: SummaryWiring;
     unlessClosed: UnlessClosed;
+    /* Whether a chat may take a turn no person sends. */
+    turns: UnattendedTurns;
     snoozes: SnoozeStore;
     drafts: DraftStore;
     activity: NodeActivityStore;
@@ -117,7 +120,7 @@ export function wireAgentWork({ home, identity, stores, agents, projects, remote
         now: () => clock.now(),
         observers: seams.observers,
         checkCwd: agents.startCwd,
-        checkRunPlace: (chatId) => later.routines().routines.checkPlace(chatId),
+        routines: () => later.routines().routines,
         resumeAtReset: () => identity.resumeAtReset,
         isPeerTask: (task) => peerTasks.isPeerTask(task),
         peerParents: (projectId) => projects.peers.canvasIdsOf(projectId),
@@ -201,6 +204,7 @@ export function wireAgentWork({ home, identity, stores, agents, projects, remote
         endChildren: wiring.endChildren,
         summaries: wiring.summaries,
         unlessClosed: wiring.unlessClosed,
+        turns: wiring.turns,
         snoozes,
         drafts,
         activity,

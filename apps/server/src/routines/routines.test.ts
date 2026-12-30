@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FakeWatch } from '@adecore/agents/testing';
-import { zonedTime, type AgentRoutine, type ChatInfo, type ProjectAccounts, type Routine } from '@ruimte/contracts';
+import { zonedTime, type AgentRoutine, type ChatInfo, type ChatItem, type ProjectAccounts, type Routine } from '@ruimte/contracts';
 import { projectKey } from '../disk/place-key.ts';
 import { UnknownEnvironment, type ProjectEnvironment } from '../disk/project-environment.ts';
 import { OutboxStore, type RoutineRunEntry } from '../outbox/outbox.ts';
@@ -30,6 +30,10 @@ let environment: ProjectEnvironment;
 // Where the live CLI of each chat runs, and whether it ends when it is asked to.
 let running: Map<string, string | null>;
 let ends: boolean;
+// The chats in a turn, who opened a chat, and the threads a look reads.
+let inTurn: Set<string>;
+let openers: Map<string, string>;
+let threads: Map<string, ChatItem[]>;
 let launches: RoutineLaunches;
 let delivered: string[];
 let adapted: Array<{ chatId: string; provider: string; model: string | undefined; account: string | undefined }>;
@@ -98,7 +102,11 @@ async function build(): Promise<{ routines: Routines; store: RoutineStore; runs:
                 if (ends) {
                     running.delete(chatId);
                 }
-            }
+            },
+            inTurn: (chatId) => inTurn.has(chatId),
+            openerOf: (chatId) => openers.get(chatId) ?? null,
+            projectOf: (chatId) => (chatId === 'child-elsewhere' ? 'another-project' : PROJECT),
+            items: async (chatId) => threads.get(chatId) ?? []
         },
         accountsOf: () => projectAccounts,
         commands: {
@@ -154,6 +162,9 @@ beforeEach(async () => {
     environment = null;
     running = new Map();
     ends = true;
+    inTurn = new Set();
+    openers = new Map();
+    threads = new Map();
     logged = [];
     heardChange = () => undefined;
     started = [];
@@ -965,6 +976,9 @@ describe('while nobody can tell where projects run', () => {
 });
 
 describe('the look before a turn of a run opens', () => {
+    const turnAt = (createdAt: number, origin?: 'agent'): ChatItem =>
+        ({ kind: 'turn', id: `turn-${createdAt}`, createdAt, ...(origin === undefined ? {} : { origin }) }) as ChatItem;
+
     /* A run approved inside, and the chat it is in. */
     async function runInside(): Promise<{ routines: Routines; runs: RoutineRunStore; chatId: string }> {
         const { routines, runs } = await build();
@@ -975,7 +989,7 @@ describe('the look before a turn of a run opens', () => {
         return { routines, runs, chatId: started[0]!.chatId };
     }
 
-    test('lets it open only where the routine was approved, and leaves a chat whose run is done to the person', async () => {
+    test('lets it open only where the routine was approved, also once its run is done', async () => {
         const { routines, chatId } = await runInside();
         await routines.checkPlace(chatId);
         for (const elsewhere of [null, 'docker/other', new UnknownEnvironment('does not read')]) {
@@ -984,8 +998,73 @@ describe('the look before a turn of a run opens', () => {
         }
 
         await routines.observe(chatId, { status: 'idle', usage: { turns: 1 } } as ChatInfo);
-        await routines.checkPlace(chatId);
+        await expect(routines.checkPlace(chatId)).rejects.toThrow();
         await routines.checkPlace('chat-of-a-person');
+    });
+
+    test('leaves a chat to the person who went on with it after its run ended, however it ended', async () => {
+        const { routines, runs, chatId } = await runInside();
+        openers.set(chatId, 'routine:morning');
+        await runs.put({ ...runs.ofChat(chatId)!, state: 'failed', endedAt: 5_000 });
+        environment = null;
+        threads.set(chatId, [turnAt(1_000), turnAt(2_000), turnAt(6_000, 'agent')]);
+        await expect(routines.checkPlace(chatId)).rejects.toThrow('somewhere else');
+
+        threads.set(chatId, [turnAt(1_000), turnAt(6_000)]);
+        await routines.checkPlace(chatId);
+        // The next run is the routine's again.
+        await runs.put({ ...runs.ofChat(chatId)!, runId: 'run-next', at: runs.ofChat(chatId)!.at + 1, state: 'running', endedAt: undefined });
+        await expect(routines.checkPlace(chatId)).rejects.toThrow('somewhere else');
+    });
+
+    test('holds the agents a run opened to its place, and one a person had it open later to none', async () => {
+        const { routines, runs, chatId } = await runInside();
+        const run = runs.ofChat(chatId)!;
+        openers.set('child', chatId).set('grandchild', 'child').set('child-elsewhere', chatId);
+        // The first turn of a child is what its opener asked, which no origin says.
+        threads.set('child', [turnAt(run.at + 10)]).set('grandchild', [turnAt(run.at + 20)]);
+        for (const child of ['child', 'grandchild', 'child-elsewhere']) {
+            environment = 'docker/box';
+            await routines.checkPlace(child);
+            environment = null;
+            await expect(routines.checkPlace(child)).rejects.toThrow('somewhere else');
+        }
+
+        // The CLI of a child in another project runs where that project does.
+        environment = 'docker/box';
+        running.set('child-elsewhere', null).set('child', null);
+        await routines.checkPlace('child-elsewhere');
+        expect(running.has('child-elsewhere')).toBe(true);
+        await routines.checkPlace('child');
+        expect(running.has('child')).toBe(false);
+
+        environment = null;
+        await runs.put({ ...run, state: 'done', endedAt: run.at + 100 });
+        threads.set(chatId, [turnAt(run.at + 1), turnAt(run.at + 200)]).set('later', [turnAt(run.at + 300)]);
+        openers.set('later', chatId).set('late', chatId);
+        // Its start was still owed as the run ended, so its first turn is no person's either.
+        threads.set('late', [turnAt(run.at + 150)]);
+        await expect(routines.checkPlace('late')).rejects.toThrow('somewhere else');
+        await routines.checkPlace('later');
+        await expect(routines.checkPlace('child')).rejects.toThrow('somewhere else');
+    });
+
+    test('lets a chat that was opened before the run go its own way', async () => {
+        const { routines, runs, chatId } = await runInside();
+        environment = null;
+        openers.set('older', chatId);
+        threads.set('older', [turnAt(runs.ofChat(chatId)!.at - 10)]);
+        await routines.checkPlace('older');
+    });
+
+    test('waits for a turn that still runs elsewhere, and reads nothing for a chat that is where it was approved', async () => {
+        const { routines, chatId } = await runInside();
+        running.set(chatId, 'docker/box');
+        inTurn.add(chatId);
+        expect(await routines.lookAtPlace(chatId)).toEqual({ kind: 'open' });
+        environment = null;
+        expect(await routines.lookAtPlace(chatId)).toMatchObject({ kind: 'busy' });
+        expect(running.has(chatId)).toBe(true);
     });
 
     test('takes a run that names no place for one of the machine', async () => {
